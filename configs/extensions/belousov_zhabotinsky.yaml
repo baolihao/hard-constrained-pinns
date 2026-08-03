@@ -1,0 +1,18 @@
+name: belousov_zhabotinsky
+equation: belousov_zhabotinsky
+paper_section: "extension"
+seed: 1234
+domain: {t_min: 0.0, t_max: 2.0, x_min: -1.0, x_max: 1.0}
+parameters: {diffusion_u: 0.00001, diffusion_v: 0.00002, diffusion_w: 0.00001}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 3}
+method:
+  hard_periodic: true
+  hard_initial: true
+  decay_rate: 0.1
+  self_adaptive: true
+  mini_batch: true
+  batch_size: 3280
+reference:
+  path: data/reference/belousov_zhabotinsky.mat
+  status: verified
+  solution_keys: [solution]

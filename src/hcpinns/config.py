@@ -73,6 +73,7 @@ class BoundaryConditionConfig:
     alpha: float | None = None
     beta: float | None = None
     components: tuple[int, ...] | None = None
+    operator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,18 @@ class ConstraintConfig:
     initial: InitialConstraintConfig = field(default_factory=InitialConstraintConfig)
     x: AxisConstraintConfig = field(default_factory=AxisConstraintConfig)
     y: AxisConstraintConfig | None = None
+    surface: tuple[BoundaryConditionConfig, ...] = ()
+
+
+@dataclass(frozen=True)
+class GeometryConfig:
+    kind: str
+    center_x: float = 0.0
+    center_y: float = 0.0
+    radius: float | None = None
+    radius_x: float | None = None
+    radius_y: float | None = None
+    profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +141,7 @@ class ExperimentConfig:
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
     reference: ReferenceConfig | None = None
     constraints: ConstraintConfig | None = None
+    geometry: GeometryConfig | None = None
     seed: int = 1234
     repetitions: int = 1
     sweep: dict[str, tuple[float, ...]] = field(default_factory=dict)
@@ -202,14 +216,64 @@ class ExperimentConfig:
             raise ValueError(f"{self.name}: 2D constraints require a y axis specification")
         if not self.domain.is_2d and constraints.y is not None:
             raise ValueError(f"{self.name}: 1D constraints cannot specify a y axis")
+        if self.geometry is not None:
+            if not self.domain.is_2d:
+                raise ValueError(f"{self.name}: implicit geometries require a 2D domain")
+            if self.geometry.kind not in {"circle", "ellipse", "custom"}:
+                raise ValueError(f"{self.name}: unsupported implicit geometry kind")
+            if self.geometry.kind == "circle":
+                if self.geometry.radius is None or self.geometry.radius <= 0:
+                    raise ValueError(f"{self.name}: a circle requires a positive radius")
+                if not (
+                    self.domain.x_min <= self.geometry.center_x - self.geometry.radius
+                    and self.geometry.center_x + self.geometry.radius <= self.domain.x_max
+                    and self.domain.y_min <= self.geometry.center_y - self.geometry.radius
+                    and self.geometry.center_y + self.geometry.radius <= self.domain.y_max
+                ):
+                    raise ValueError(f"{self.name}: circle must fit inside domain bounds")
+            elif self.geometry.kind == "ellipse":
+                if (
+                    self.geometry.radius_x is None
+                    or self.geometry.radius_x <= 0
+                    or self.geometry.radius_y is None
+                    or self.geometry.radius_y <= 0
+                ):
+                    raise ValueError(
+                        f"{self.name}: an ellipse requires positive radius_x/radius_y"
+                    )
+                if not (
+                    self.domain.x_min <= self.geometry.center_x - self.geometry.radius_x
+                    and self.geometry.center_x + self.geometry.radius_x <= self.domain.x_max
+                    and self.domain.y_min <= self.geometry.center_y - self.geometry.radius_y
+                    and self.geometry.center_y + self.geometry.radius_y <= self.domain.y_max
+                ):
+                    raise ValueError(f"{self.name}: ellipse must fit inside domain bounds")
+            elif not self.geometry.profile:
+                raise ValueError(f"{self.name}: custom geometry requires a profile")
+            if (
+                constraints.x.type != "none"
+                or constraints.y is None
+                or constraints.y.type != "none"
+            ):
+                raise ValueError(
+                    f"{self.name}: implicit geometry uses x/y type 'none' and surface BCs"
+                )
+            if not constraints.surface:
+                raise ValueError(f"{self.name}: implicit geometry requires surface constraints")
+        elif constraints.surface:
+            raise ValueError(f"{self.name}: surface constraints require an implicit geometry")
         axes = [("x", constraints.x)]
         if constraints.y is not None:
             axes.append(("y", constraints.y))
         for axis_name, axis in axes:
-            if axis.type not in {"periodic", "separated"}:
+            if axis.type not in {"none", "periodic", "separated"}:
                 raise ValueError(
-                    f"{self.name}: {axis_name} constraint type must be periodic or separated"
+                    f"{self.name}: {axis_name} constraint type must be none, periodic, or separated"
                 )
+            if axis.type == "none":
+                if axis.lower or axis.upper:
+                    raise ValueError(f"{self.name}: none constraints do not take lower/upper")
+                continue
             if axis.type == "periodic":
                 if axis.enforcement not in {"hard", "soft"}:
                     raise ValueError(
@@ -233,7 +297,12 @@ class ExperimentConfig:
                         f"{side} constraints cannot be mixed"
                     )
                 for boundary in boundaries:
-                    if boundary.kind not in {"dirichlet", "neumann", "robin"}:
+                    if boundary.kind not in {
+                        "dirichlet",
+                        "neumann",
+                        "robin",
+                        "nonlinear",
+                    }:
                         raise ValueError(
                             f"{self.name}: unsupported {axis_name} {side} boundary kind"
                         )
@@ -256,7 +325,18 @@ class ExperimentConfig:
                                 f"{self.name}: duplicate {axis_name} {side} component"
                             )
                         claimed_components.update(components)
-                    if boundary.kind == "robin":
+                    if boundary.kind == "nonlinear":
+                        if boundary.enforcement != "soft":
+                            raise ValueError(
+                                f"{self.name}: nonlinear boundary operators require "
+                                "soft enforcement"
+                            )
+                        if not boundary.operator:
+                            raise ValueError(
+                                f"{self.name}: nonlinear boundary requires a "
+                                "registered operator"
+                            )
+                    elif boundary.kind == "robin":
                         if boundary.alpha is None or boundary.beta is None:
                             raise ValueError(
                                 f"{self.name}: Robin boundaries require alpha and beta"
@@ -265,6 +345,47 @@ class ExperimentConfig:
                             raise ValueError(
                                 f"{self.name}: Robin alpha and beta cannot both be zero"
                             )
+        claimed_surface_components: set[int] = set()
+        surface_wildcard = (
+            len(constraints.surface) == 1
+            and constraints.surface[0].components is None
+        )
+        if (
+            any(boundary.components is None for boundary in constraints.surface)
+            and not surface_wildcard
+        ):
+            raise ValueError(
+                f"{self.name}: wildcard and component-specific surface constraints cannot mix"
+            )
+        for boundary in constraints.surface:
+            if boundary.kind not in {"dirichlet", "neumann", "robin", "nonlinear"}:
+                raise ValueError(f"{self.name}: unsupported surface boundary kind")
+            if boundary.enforcement not in {"hard", "soft"}:
+                raise ValueError(f"{self.name}: surface enforcement must be hard or soft")
+            if boundary.components is not None:
+                components = set(boundary.components)
+                if (
+                    not components
+                    or min(components) < 0
+                    or max(components) >= self.model.output_dim
+                ):
+                    raise ValueError(f"{self.name}: invalid surface components")
+                if claimed_surface_components & components:
+                    raise ValueError(f"{self.name}: duplicate surface component")
+                claimed_surface_components.update(components)
+            if boundary.kind == "nonlinear":
+                if boundary.enforcement != "soft":
+                    raise ValueError(
+                        f"{self.name}: nonlinear boundary operators require soft enforcement"
+                    )
+                if not boundary.operator:
+                    raise ValueError(
+                        f"{self.name}: nonlinear boundary requires a registered operator"
+                    )
+            elif boundary.enforcement == "hard" and boundary.kind != "dirichlet":
+                raise ValueError(
+                    f"{self.name}: curved hard constraints currently support Dirichlet only"
+                )
         if self.method.baseline not in {"hcpinn", "causal", "rba"}:
             raise ValueError(f"{self.name}: baseline must be hcpinn, causal, or rba")
         if self.method.baseline != "hcpinn" and self.method.self_adaptive:
@@ -339,7 +460,10 @@ def load_config(path: str | Path) -> ExperimentConfig:
             initial=initial_constraint,
             x=x_constraint,
             y=y_constraint,
+            surface=_boundary_conditions(constraints_raw.get("surface")),
         )
+    geometry_raw = raw.get("geometry")
+    geometry = GeometryConfig(**geometry_raw) if geometry_raw is not None else None
     method = MethodConfig(**raw.get("method", {}))
     if constraints is not None:
         axis = constraints.x
@@ -372,6 +496,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
         optimizer=OptimizerConfig(**raw.get("optimizer", {})),
         reference=reference,
         constraints=constraints,
+        geometry=geometry,
         seed=int(raw.get("seed", 1234)),
         repetitions=int(raw.get("repetitions", 1)),
         sweep=sweep,

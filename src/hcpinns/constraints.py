@@ -3,10 +3,17 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 
 from .config import AxisConstraintConfig, BoundaryConditionConfig, ExperimentConfig
 from .equations import initial_condition, physical_dimension
+from .geometry import (
+    geometry_distance,
+    geometry_normals,
+    normalized_geometry_mask,
+    sample_geometry_boundary,
+)
 
 BoundaryProfile = Callable[
     [ExperimentConfig, torch.Tensor, torch.Tensor | None, torch.Tensor | None],
@@ -15,12 +22,37 @@ BoundaryProfile = Callable[
 
 _BOUNDARY_PROFILES: dict[str, BoundaryProfile] = {}
 
+NonlinearBoundaryOperator = Callable[
+    [
+        ExperimentConfig,
+        BoundaryConditionConfig,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        torch.Tensor,
+        torch.Tensor,
+    ],
+    torch.Tensor,
+]
+
+_NONLINEAR_BOUNDARY_OPERATORS: dict[str, NonlinearBoundaryOperator] = {}
+
 
 def register_boundary_profile(name: str, profile: BoundaryProfile) -> None:
     """Register a named space-time boundary target for YAML configurations."""
     if not name or name in _BOUNDARY_PROFILES:
         raise ValueError(f"Boundary profile {name!r} is empty or already registered")
     _BOUNDARY_PROFILES[name] = profile
+
+
+def register_nonlinear_boundary_operator(
+    name: str,
+    operator: NonlinearBoundaryOperator,
+) -> None:
+    """Register a nonlinear surface operator used by soft boundary enforcement."""
+    if not name or name in _NONLINEAR_BOUNDARY_OPERATORS:
+        raise ValueError(f"Boundary operator {name!r} is empty or already registered")
+    _NONLINEAR_BOUNDARY_OPERATORS[name] = operator
 
 
 def boundary_target(
@@ -116,6 +148,117 @@ def apply_boundary_operator(
     return result
 
 
+def _apply_registered_nonlinear_operator(
+    config: ExperimentConfig,
+    boundary: BoundaryConditionConfig,
+    values: torch.Tensor,
+    normal_derivative: torch.Tensor,
+    t: torch.Tensor,
+    x: torch.Tensor,
+    y: torch.Tensor | None,
+) -> torch.Tensor:
+    assert boundary.operator is not None
+    operator = _NONLINEAR_BOUNDARY_OPERATORS.get(boundary.operator)
+    if operator is None:
+        raise ValueError(
+            f"{config.name}: unknown nonlinear boundary operator {boundary.operator!r}"
+        )
+    return operator(config, boundary, values, normal_derivative, t, x, y)
+
+
+def apply_axis_operator(
+    config: ExperimentConfig,
+    values: torch.Tensor,
+    coordinate: torch.Tensor,
+    boundary: BoundaryConditionConfig,
+    side: str,
+    t: torch.Tensor,
+    x: torch.Tensor,
+    y: torch.Tensor | None,
+) -> torch.Tensor:
+    if boundary.kind != "nonlinear":
+        return apply_boundary_operator(values, coordinate, boundary, side)
+    normal_derivative = _normal_derivative(values, coordinate, side)
+    return _apply_registered_nonlinear_operator(
+        config,
+        boundary,
+        values,
+        normal_derivative,
+        t,
+        x,
+        y,
+    )
+
+
+def surface_normal_derivative(
+    config: ExperimentConfig,
+    values: torch.Tensor,
+    x: torch.Tensor,
+    y: torch.Tensor,
+) -> torch.Tensor:
+    normal_x, normal_y = geometry_normals(config, x, y)
+    derivatives = []
+    for component in range(values.shape[1]):
+        value = values[:, component : component + 1]
+        x_gradient, y_gradient = torch.autograd.grad(
+            value,
+            (x, y),
+            grad_outputs=torch.ones_like(value),
+            create_graph=True,
+            retain_graph=True,
+        )
+        derivatives.append(normal_x * x_gradient + normal_y * y_gradient)
+    return torch.cat(derivatives, dim=1)
+
+
+def apply_surface_operator(
+    config: ExperimentConfig,
+    values: torch.Tensor,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    boundary: BoundaryConditionConfig,
+    t: torch.Tensor,
+) -> torch.Tensor:
+    if boundary.kind == "dirichlet":
+        return values
+    normal_derivative = surface_normal_derivative(config, values, x, y)
+    if boundary.kind == "neumann":
+        return normal_derivative
+    if boundary.kind == "robin":
+        if boundary.alpha is None or boundary.beta is None:
+            raise ValueError("Robin boundaries require alpha and beta")
+        return boundary.alpha * values + boundary.beta * normal_derivative
+    if boundary.kind == "nonlinear":
+        return _apply_registered_nonlinear_operator(
+            config,
+            boundary,
+            values,
+            normal_derivative,
+            t,
+            x,
+            y,
+        )
+    raise ValueError(f"Unsupported surface boundary kind: {boundary.kind!r}")
+
+
+def _cubic_robin_operator(
+    config: ExperimentConfig,
+    boundary: BoundaryConditionConfig,
+    values: torch.Tensor,
+    normal_derivative: torch.Tensor,
+    t: torch.Tensor,
+    x: torch.Tensor,
+    y: torch.Tensor | None,
+) -> torch.Tensor:
+    del config, t, x, y
+    alpha = 1.0 if boundary.alpha is None else boundary.alpha
+    beta = 1.0 if boundary.beta is None else boundary.beta
+    return alpha * values.pow(3) + beta * normal_derivative
+
+
+_NONLINEAR_BOUNDARY_OPERATORS["cubic_robin"] = _cubic_robin_operator
+
+
 @dataclass(frozen=True)
 class _ComponentAxisPlan:
     boundaries: tuple[tuple[str, BoundaryConditionConfig], ...]
@@ -135,6 +278,56 @@ class ConstraintTransform(torch.nn.Module):
             "y": self._axis_plans("y", constraints.y),
         }
         self.legacy_dirichlet_pair = self._is_legacy_dirichlet_pair()
+
+    def apply_surface(
+        self,
+        raw: torch.Tensor,
+        base: torch.Tensor,
+        t: torch.Tensor,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        initial: torch.Tensor,
+    ) -> torch.Tensor:
+        conditions = self.config.resolved_constraints.surface
+        if not conditions:
+            return base
+        mask = normalized_geometry_mask(self.config, x, y)
+        physical_dim = physical_dimension(self.config.equation)
+        domain = self.config.domain
+        components = []
+        for component in range(self.output_dim):
+            boundary = condition_for_component(
+                conditions,
+                component,
+                self.output_dim,
+                enforcement="hard",
+            )
+            if boundary is None:
+                components.append(base[:, component : component + 1])
+                continue
+            target = boundary_target(self.config, boundary, t, x, y)
+            if (
+                self.config.resolved_constraints.initial.enforcement == "hard"
+                and component < physical_dim
+            ):
+                elapsed = t - domain.t_min
+                decay = torch.exp(-self.config.method.decay_rate * elapsed)
+                t0 = torch.full_like(t, domain.t_min)
+                target0 = boundary_target(self.config, boundary, t0, x, y)
+                lift = (
+                    decay * initial[:, component : component + 1]
+                    + target
+                    - decay * target0
+                )
+                time_mask = elapsed / domain.duration
+            else:
+                lift = target
+                time_mask = torch.ones_like(t)
+            components.append(
+                lift
+                + time_mask * mask * raw[:, component : component + 1]
+            )
+        return torch.cat(components, dim=1)
 
     def _axis_plans(
         self,
@@ -373,6 +566,47 @@ def validate_constraint_compatibility(
     """Check hard IC/BC traces and 2D corner data before training."""
     constraints = config.resolved_constraints
     physical_dim = physical_dimension(config.equation)
+    if constraints.surface and config.geometry is None:
+        raise ValueError(f"{config.name}: surface constraints require an implicit geometry")
+    geometry_points: np.ndarray | None = None
+    if config.geometry is not None:
+        geometry_points = sample_geometry_boundary(
+            config,
+            32,
+            np.random.default_rng(config.seed),
+        )
+        geometry_x = torch.tensor(geometry_points[:, 0:1], dtype=torch.float64)
+        geometry_y = torch.tensor(geometry_points[:, 1:2], dtype=torch.float64)
+        distance = geometry_distance(config, geometry_x, geometry_y)
+        if not torch.allclose(
+            distance,
+            torch.zeros_like(distance),
+            atol=tolerance,
+            rtol=tolerance,
+        ):
+            raise ValueError(
+                f"{config.name}: geometry boundary sampler does not match its "
+                "implicit distance function"
+            )
+    for boundary in constraints.surface:
+        if boundary.enforcement == "hard" and boundary.kind != "dirichlet":
+            raise ValueError(
+                f"{config.name}: curved hard constraints currently support "
+                "Dirichlet only"
+            )
+    nonlinear_conditions = list(constraints.surface)
+    for _, axis in _axis_conditions(config):
+        nonlinear_conditions.extend(axis.lower)
+        nonlinear_conditions.extend(axis.upper)
+    for boundary in nonlinear_conditions:
+        if (
+            boundary.kind == "nonlinear"
+            and boundary.operator not in _NONLINEAR_BOUNDARY_OPERATORS
+        ):
+            raise ValueError(
+                f"{config.name}: unknown nonlinear boundary operator "
+                f"{boundary.operator!r}"
+            )
     if constraints.initial.enforcement == "hard":
         for axis_name, axis in _axis_conditions(config):
             if axis.type != "separated":
@@ -406,6 +640,39 @@ def validate_constraint_compatibility(
                                 f"incompatible with the hard {axis_name} {side} "
                                 f"{boundary.kind} boundary at t_min"
                             )
+
+        if config.geometry is not None:
+            assert geometry_points is not None
+            points = geometry_points
+            t = torch.full(
+                (len(points), 1),
+                config.domain.t_min,
+                dtype=torch.float64,
+            )
+            x = torch.tensor(points[:, 0:1], dtype=torch.float64)
+            y = torch.tensor(points[:, 1:2], dtype=torch.float64)
+            initial = initial_condition(config, x, y)
+            for boundary in constraints.surface:
+                if boundary.enforcement != "hard":
+                    continue
+                target = boundary_target(config, boundary, t, x, y)
+                for component in boundary_components(
+                    boundary,
+                    config.model.output_dim,
+                ):
+                    if component >= physical_dim:
+                        continue
+                    if not torch.allclose(
+                        initial[:, component : component + 1],
+                        target,
+                        atol=tolerance,
+                        rtol=tolerance,
+                    ):
+                        raise ValueError(
+                            f"{config.name}: initial condition component {component} "
+                            "is incompatible with the hard surface Dirichlet boundary "
+                            "at t_min"
+                        )
 
     if not config.domain.is_2d:
         return

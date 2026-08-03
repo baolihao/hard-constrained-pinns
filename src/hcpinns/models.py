@@ -181,6 +181,18 @@ class PaperPINN(torch.nn.Module):
                 x,
                 y,
             )
+        if self.config.geometry is not None:
+            if y is None:
+                raise ValueError("Implicit geometry requires y coordinates")
+            initial = initial_condition(self.config, x, y)
+            constrained = self.constraint_transform.apply_surface(
+                raw,
+                constrained,
+                t,
+                x,
+                y,
+                initial,
+            )
         return constrained
 
 

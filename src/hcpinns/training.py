@@ -9,9 +9,15 @@ import numpy as np
 import torch
 
 from .config import ExperimentConfig
-from .constraints import apply_boundary_operator, boundary_components, boundary_target
+from .constraints import (
+    apply_axis_operator,
+    apply_surface_operator,
+    boundary_components,
+    boundary_target,
+)
 from .data import ReferenceSolution, relative_errors
 from .equations import initial_condition, physical_dimension, residual_dimension, residuals
+from .geometry import points_inside_geometry
 from .models import PaperPINN, build_model
 from .sampling import sample_training_points
 
@@ -191,11 +197,15 @@ class Trainer:
                     boundary,
                     self.config.model.output_dim,
                 )
-                actual = apply_boundary_operator(
+                actual = apply_axis_operator(
+                    self.config,
                     values[:, list(components)],
                     coordinate,
                     boundary,
                     side,
+                    t_boundary,
+                    x_boundary,
+                    y_boundary,
                 )
                 target = boundary_target(
                     self.config,
@@ -229,6 +239,38 @@ class Trainer:
                 result = result + self._periodic_axis_loss(axis_name)
             elif axis.type == "separated":
                 result = result + self._separated_axis_loss(axis_name)
+        if constraints.surface:
+            if self.points.boundary_geometry is None:
+                raise ValueError("Surface constraints require implicit-geometry points")
+            t_surface, x_surface, y_surface = _coordinates(
+                self.points.boundary_geometry,
+                self.device,
+            )
+            assert y_surface is not None
+            values = self.model(t_surface, x_surface, y_surface)
+            for boundary in constraints.surface:
+                if boundary.enforcement == "hard":
+                    continue
+                components = boundary_components(
+                    boundary,
+                    self.config.model.output_dim,
+                )
+                actual = apply_surface_operator(
+                    self.config,
+                    values[:, list(components)],
+                    x_surface,
+                    y_surface,
+                    boundary,
+                    t_surface,
+                )
+                target = boundary_target(
+                    self.config,
+                    boundary,
+                    t_surface,
+                    x_surface,
+                    y_surface,
+                )
+                result = result + torch.mean((actual - target).square())
         return result
 
     def _residual_loss(
@@ -401,6 +443,12 @@ def predict_2d_grid(
     x_values = np.linspace(config.domain.x_min, config.domain.x_max, grid_size)
     y_values = np.linspace(config.domain.y_min, config.domain.y_max, grid_size)
     x_grid, y_grid = np.meshgrid(x_values, y_values, indexing="ij")
+    geometry_mask = None
+    if config.geometry is not None:
+        geometry_mask = points_inside_geometry(
+            config,
+            np.column_stack((x_grid.ravel(), y_grid.ravel())),
+        ).reshape(grid_size, grid_size)
     predictions: list[np.ndarray] = []
     model.eval()
     with torch.no_grad():
@@ -409,7 +457,10 @@ def predict_2d_grid(
             x = _tensor(x_grid.reshape(-1, 1), device)
             y = _tensor(y_grid.reshape(-1, 1), device)
             value = model(t, x, y)[:, 0].cpu().numpy()
-            predictions.append(value.reshape(grid_size, grid_size))
+            reshaped = value.reshape(grid_size, grid_size)
+            if geometry_mask is not None:
+                reshaped = np.where(geometry_mask, reshaped, np.nan)
+            predictions.append(reshaped)
     return x_values, y_values, np.asarray(times), np.stack(predictions)
 
 

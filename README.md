@@ -171,8 +171,40 @@ Dirichlet/Neumann/Robin operators. See
 `configs/supplementary/ac_2d_mixed.yaml` for a runnable example.
 
 Hard initial/boundary traces, 2D corner data, and mixed periodic-axis targets are
-checked for compatibility before model construction. Arbitrary curved geometries
-and nonlinear boundary operators remain future extensions.
+checked for compatibility before model construction.
+
+### Implicit and curved geometries
+
+Circle and ellipse domains use a positive-inside approximate distance function.
+Interior/initial points are sampled by rejection inside the geometry and surface
+points are sampled on the curved boundary:
+
+```yaml
+geometry: {kind: circle, center_x: 0.0, center_y: 0.0, radius: 0.9}
+constraints:
+  initial: {enforcement: soft}
+  x: {type: none}
+  y: {type: none}
+  surface:
+    - {kind: dirichlet, enforcement: hard, value: 0.0}
+```
+
+For curved domains, hard enforcement currently supports Dirichlet data. The model
+uses `u = lift + distance * free_network`, with an additional time mask when the
+initial condition is hard. Curved Neumann and Robin operators use the common soft
+loss path with normals obtained from the implicit-function gradient.
+
+Custom geometries can be installed with
+`hcpinns.geometry.register_implicit_geometry`. The geometry module also exports
+`r_intersection`, `r_union`, and `r_difference` for composing positive-inside
+implicit functions. See `configs/supplementary/ac_2d_circle.yaml`.
+
+Nonlinear operators on rectangular or implicit boundaries intentionally use soft
+enforcement. The built-in
+`cubic_robin` operator represents
+`alpha * u^3 + beta * outward_normal_derivative(u)`; additional operators can be
+installed with `hcpinns.constraints.register_nonlinear_boundary_operator`. See
+`configs/supplementary/ac_2d_circle_nonlinear.yaml`.
 
 Once the required runs (and generated references for solution panels) exist,
 build the paper-facing result bundle:
@@ -188,7 +220,7 @@ script never fabricates unavailable results.
 ## Repository layout
 
 ```text
-src/hcpinns/             shared model, equations, sampling, data, and training
+src/hcpinns/             model, constraints, geometry, equations, sampling, and training
 configs/benchmarks/      paper benchmark configurations
 configs/supplementary/   2D and boundary-condition experiments
 configs/extensions/      BZ extension

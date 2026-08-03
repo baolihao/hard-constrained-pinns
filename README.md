@@ -9,7 +9,7 @@ Paper-aligned code for:
 
 The final paper is the source of truth for all equations, parameters, domains,
 sampling budgets, and optimizer budgets. The reproducible implementation lives
-under `src/hcpinns/`; the duplicated legacy notebooks have been removed.
+under `src/hcpinns/`.
 
 ## Paper benchmarks
 

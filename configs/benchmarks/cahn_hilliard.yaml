@@ -1,0 +1,12 @@
+name: cahn_hilliard
+equation: cahn_hilliard
+paper_section: "4.4"
+seed: 1234
+domain: {t_min: 0.0, t_max: 1.0, x_min: -1.0, x_max: 1.0}
+parameters: {epsilon1: 0.01, epsilon2: 0.0001}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 2}
+method: {hard_periodic: true, hard_initial: true, decay_rate: 0.1, self_adaptive: true}
+reference:
+  path: data/reference/cahn_hilliard.mat
+  status: verified
+  solution_keys: [solution]

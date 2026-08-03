@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+title: "Training PINNs with Hard Constraints and Adaptive Weights"
+type: software
+authors:
+  - family-names: Hao
+    given-names: Baoli
+  - family-names: Liu
+    given-names: Chun
+  - family-names: Braga-Neto
+    given-names: Ulisses
+  - family-names: Wang
+    given-names: Lifan
+  - family-names: Zhong
+    given-names: Ming
+version: 0.1.0
+date-released: 2026-08-03
+license: BSD-3-Clause
+repository-code: "https://github.com/baolihao/Training-PINNs-with-Hard-Constraints-and-Adaptive-Weights"
+preferred-citation:
+  type: article
+  title: "Stability in training PINNs for stiff PDEs: Why initial conditions matter"
+  authors:
+    - family-names: Hao
+      given-names: Baoli
+    - family-names: Liu
+      given-names: Chun
+    - family-names: Braga-Neto
+      given-names: Ulisses
+    - family-names: Wang
+      given-names: Lifan
+    - family-names: Zhong
+      given-names: Ming
+  journal: "Foundations of Data Science"
+  year: 2026
+  doi: "10.3934/fods.2026016"

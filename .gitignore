@@ -1,0 +1,16 @@
+.DS_Store
+10.3934%2Ffods.2026016.pdf
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+outputs/
+paper_artifacts/
+data/reference/*.mat
+!data/reference/README.md

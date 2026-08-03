@@ -1,0 +1,10 @@
+name: linear_advection_c60
+equation: linear_advection
+paper_section: "4.7"
+seed: 1234
+repetitions: 10
+domain: {t_min: 0.0, t_max: 1.0, x_min: 0.0, x_max: 6.283185307179586}
+parameters: {c: 60.0}
+sweep: {c: [30.0, 40.0, 50.0, 60.0]}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 1}
+method: {hard_periodic: true, hard_initial: true, decay_rate: 1.0, self_adaptive: true}

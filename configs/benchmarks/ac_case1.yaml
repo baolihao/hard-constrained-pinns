@@ -1,0 +1,12 @@
+name: ac_case1
+equation: allen_cahn
+paper_section: "4.2.1"
+seed: 1234
+domain: {t_min: 0.0, t_max: 1.0, x_min: -1.0, x_max: 1.0}
+parameters: {case: 1, gamma1: 0.001, gamma2: 5.0}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 1}
+method: {hard_periodic: true, hard_initial: true, decay_rate: 1.0, self_adaptive: true}
+reference:
+  path: data/reference/ac_case1.mat
+  status: verified
+  solution_keys: [solution]

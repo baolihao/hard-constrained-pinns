@@ -1,0 +1,12 @@
+name: kuramoto_sivashinsky
+equation: kuramoto_sivashinsky
+paper_section: "4.3"
+seed: 1234
+domain: {t_min: 0.0, t_max: 10.0, x_min: 0.0, x_max: 100.53096491487338}
+parameters: {}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 1}
+method: {hard_periodic: true, hard_initial: true, decay_rate: 0.1, self_adaptive: true}
+reference:
+  path: data/reference/kuramoto_sivashinsky.mat
+  status: verified
+  solution_keys: [solution]

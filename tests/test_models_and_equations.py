@@ -56,6 +56,16 @@ def test_dirichlet_lift_is_exact() -> None:
     assert torch.allclose(model(t, left), expected, atol=1e-6)
     assert torch.allclose(model(t, right), expected, atol=1e-6)
 
+    x = torch.linspace(-0.8, 0.8, 7).reshape(-1, 1)
+    raw = model.mlp(model.features(t, x))
+    decay = torch.exp(-t)
+    old_paper_lift = (
+        initial_condition(config, x) * decay
+        - (1.0 - decay)
+        + t * (1.0 - x.square()) * raw
+    )
+    assert torch.allclose(model(t, x), old_paper_lift, atol=1e-6)
+
 
 def test_nls_initial_condition_matches_paper_formula() -> None:
     config = load_config(CONFIG_DIR / "nonlinear_schrodinger.yaml")

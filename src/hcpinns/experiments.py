@@ -27,7 +27,14 @@ def ablation_configs(config: ExperimentConfig) -> list[ExperimentConfig]:
         labels = ["pbc" if periodic else "soft_pbc", ic_label, "sa" if adaptive else "plain"]
         if config.method.mini_batch:
             labels.append("minibatch" if mini_batch else "fullbatch")
-        variants.append(replace(config, name=f"{config.name}__{'__'.join(labels)}", method=method))
+        variants.append(
+            replace(
+                config,
+                name=f"{config.name}__{'__'.join(labels)}",
+                method=method,
+                constraints=None,
+            )
+        )
     return variants
 
 

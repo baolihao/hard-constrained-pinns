@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from .config import ExperimentConfig
+from .constraints import apply_boundary_operator, boundary_components, boundary_target
 from .data import ReferenceSolution, relative_errors
 from .equations import initial_condition, physical_dimension, residual_dimension, residuals
 from .models import PaperPINN, build_model
@@ -129,12 +130,90 @@ class Trainer:
             else:
                 self.rba_weights.copy_(stored_rba.to(self.device))
 
+    def _periodic_axis_loss(self, axis_name: str) -> torch.Tensor:
+        if axis_name == "x":
+            lower_points = self.points.boundary_left
+            upper_points = self.points.boundary_right
+        else:
+            if self.points.boundary_bottom is None or self.points.boundary_top is None:
+                raise ValueError("A y-periodic loss requires 2D boundary points")
+            lower_points = self.points.boundary_bottom
+            upper_points = self.points.boundary_top
+        t_lower, x_lower, y_lower = _coordinates(lower_points, self.device)
+        t_upper, x_upper, y_upper = _coordinates(upper_points, self.device)
+        lower = self.model(t_lower, x_lower, y_lower)
+        upper = self.model(t_upper, x_upper, y_upper)
+        result = torch.mean((lower - upper).square())
+        lower_coordinate = x_lower if axis_name == "x" else y_lower
+        upper_coordinate = x_upper if axis_name == "x" else y_upper
+        assert lower_coordinate is not None and upper_coordinate is not None
+        for component in range(self.config.model.output_dim):
+            lower_derivative = _derivative(
+                lower[:, component : component + 1], lower_coordinate
+            )
+            upper_derivative = _derivative(
+                upper[:, component : component + 1], upper_coordinate
+            )
+            result = result + torch.mean(
+                (lower_derivative - upper_derivative).square()
+            )
+        return result
+
+    def _separated_axis_loss(self, axis_name: str) -> torch.Tensor:
+        constraints = self.config.resolved_constraints
+        axis = constraints.x if axis_name == "x" else constraints.y
+        if axis is None:
+            return torch.zeros((), device=self.device)
+        if axis_name == "x":
+            boundary_points = {
+                "lower": self.points.boundary_left,
+                "upper": self.points.boundary_right,
+            }
+        else:
+            if self.points.boundary_bottom is None or self.points.boundary_top is None:
+                raise ValueError("A separated y loss requires 2D boundary points")
+            boundary_points = {
+                "lower": self.points.boundary_bottom,
+                "upper": self.points.boundary_top,
+            }
+        result = torch.zeros((), device=self.device)
+        for side, conditions in (("lower", axis.lower), ("upper", axis.upper)):
+            t_boundary, x_boundary, y_boundary = _coordinates(
+                boundary_points[side], self.device
+            )
+            values = self.model(t_boundary, x_boundary, y_boundary)
+            coordinate = x_boundary if axis_name == "x" else y_boundary
+            assert coordinate is not None
+            for boundary in conditions:
+                if boundary.enforcement == "hard":
+                    continue
+                components = boundary_components(
+                    boundary,
+                    self.config.model.output_dim,
+                )
+                actual = apply_boundary_operator(
+                    values[:, list(components)],
+                    coordinate,
+                    boundary,
+                    side,
+                )
+                target = boundary_target(
+                    self.config,
+                    boundary,
+                    t_boundary,
+                    x_boundary,
+                    y_boundary,
+                )
+                result = result + torch.mean((actual - target).square())
+        return result
+
     def _soft_constraint_loss(self) -> torch.Tensor:
         config = self.config
         result = torch.zeros((), device=self.device)
         physical_dim = physical_dimension(config.equation)
 
-        if not config.method.hard_initial:
+        constraints = config.resolved_constraints
+        if constraints.initial.enforcement == "soft":
             t_initial, x_initial, y_initial = _coordinates(
                 self.points.initial, self.device
             )
@@ -142,38 +221,14 @@ class Trainer:
             target = initial_condition(config, x_initial, y_initial)
             result = result + torch.mean((prediction - target).square())
 
-        if not config.method.hard_periodic and not config.method.hard_dirichlet:
-            t_left, x_left, y_left = _coordinates(
-                self.points.boundary_left, self.device
-            )
-            t_right, x_right, y_right = _coordinates(
-                self.points.boundary_right, self.device
-            )
-            left = self.model(t_left, x_left, y_left)[:, :physical_dim]
-            right = self.model(t_right, x_right, y_right)[:, :physical_dim]
-            value_loss = torch.mean((left - right).square())
-            derivative_loss = torch.zeros((), device=self.device)
-            for component in range(physical_dim):
-                left_x = _derivative(left[:, component:component + 1], x_left)
-                right_x = _derivative(right[:, component:component + 1], x_right)
-                derivative_loss = derivative_loss + torch.mean((left_x - right_x).square())
-            result = result + value_loss + derivative_loss
-            if self.points.boundary_bottom is not None:
-                assert self.points.boundary_top is not None
-                t_bottom, x_bottom, y_bottom = _coordinates(
-                    self.points.boundary_bottom, self.device
-                )
-                t_top, x_top, y_top = _coordinates(
-                    self.points.boundary_top, self.device
-                )
-                assert y_bottom is not None and y_top is not None
-                bottom = self.model(t_bottom, x_bottom, y_bottom)[:, :physical_dim]
-                top = self.model(t_top, x_top, y_top)[:, :physical_dim]
-                result = result + torch.mean((bottom - top).square())
-                for component in range(physical_dim):
-                    bottom_y = _derivative(bottom[:, component:component + 1], y_bottom)
-                    top_y = _derivative(top[:, component:component + 1], y_top)
-                    result = result + torch.mean((bottom_y - top_y).square())
+        axes = [("x", constraints.x)]
+        if constraints.y is not None:
+            axes.append(("y", constraints.y))
+        for axis_name, axis in axes:
+            if axis.type == "periodic" and axis.enforcement == "soft":
+                result = result + self._periodic_axis_loss(axis_name)
+            elif axis.type == "separated":
+                result = result + self._separated_axis_loss(axis_name)
         return result
 
     def _residual_loss(

@@ -28,3 +28,13 @@ def test_paper_domains_and_parameters() -> None:
     assert gs.domain.t_max == pytest.approx(20.0)
     assert advection.domain.t_max == pytest.approx(1.0)
     assert advection.sweep["c"] == (30.0, 40.0, 50.0, 60.0)
+
+
+def test_explicit_boundary_constraints_override_legacy_defaults() -> None:
+    config = load_config(ROOT / "configs" / "supplementary" / "ac_dirichlet.yaml")
+    constraints = config.resolved_constraints
+    assert constraints.x.type == "separated"
+    assert constraints.x.lower
+    assert constraints.x.lower[0].kind == "dirichlet"
+    assert not config.method.hard_periodic
+    assert config.method.hard_dirichlet

@@ -5,6 +5,7 @@ import math
 import torch
 
 from .config import ExperimentConfig
+from .constraints import ConstraintTransform, validate_constraint_compatibility
 from .equations import initial_condition, physical_dimension
 
 
@@ -31,14 +32,28 @@ class MLP(torch.nn.Module):
 
 
 class PaperPINN(torch.nn.Module):
-    """PINN architecture and hard-IC transform specified in Section 4.1."""
+    """Paper PINN with composable initial, periodic, and boundary transforms."""
 
     def __init__(self, config: ExperimentConfig) -> None:
         super().__init__()
         self.config = config
-        if config.method.hard_periodic:
-            spatial_dimensions = 2 if config.domain.is_2d else 1
-            input_dim = 2 * config.model.fourier_modes * spatial_dimensions + 2
+        constraints = config.resolved_constraints
+        axes = {"x": constraints.x, "y": constraints.y}
+        self.hard_periodic_axes = {
+            name
+            for name, axis in axes.items()
+            if axis is not None
+            and axis.type == "periodic"
+            and axis.enforcement == "hard"
+        }
+        spatial_axes = ("x", "y") if config.domain.is_2d else ("x",)
+        if self.hard_periodic_axes:
+            input_dim = 2 + sum(
+                2 * config.model.fourier_modes
+                if axis_name in self.hard_periodic_axes
+                else 1
+                for axis_name in spatial_axes
+            )
         else:
             input_dim = 3 if config.domain.is_2d else 2
         self.mlp = MLP(
@@ -46,6 +61,8 @@ class PaperPINN(torch.nn.Module):
             hidden_layers=config.model.hidden_layers,
             output_dim=config.model.output_dim,
         )
+        validate_constraint_compatibility(config)
+        self.constraint_transform = ConstraintTransform(config)
 
     def features(
         self, t: torch.Tensor, x: torch.Tensor, y: torch.Tensor | None = None
@@ -54,7 +71,7 @@ class PaperPINN(torch.nn.Module):
         tau = (t - domain.t_min) / domain.duration
         if domain.is_2d and y is None:
             raise ValueError("2D experiments require y coordinates")
-        if not self.config.method.hard_periodic:
+        if not self.hard_periodic_axes:
             coordinates = (tau, x, y) if y is not None else (tau, x)
             return torch.cat(coordinates, dim=1)
 
@@ -64,40 +81,107 @@ class PaperPINN(torch.nn.Module):
             device=x.device,
             dtype=x.dtype,
         ).reshape(1, -1)
-        phase = 2.0 * math.pi * (x - domain.x_min) * modes / domain.period
-        features = [tau, torch.ones_like(tau), torch.cos(phase), torch.sin(phase)]
+        features = [tau, torch.ones_like(tau)]
+        if "x" in self.hard_periodic_axes:
+            phase = 2.0 * math.pi * (x - domain.x_min) * modes / domain.period
+            features.extend((torch.cos(phase), torch.sin(phase)))
+        else:
+            features.append(x)
         if y is not None:
-            assert domain.y_min is not None
-            y_phase = 2.0 * math.pi * (y - domain.y_min) * modes / domain.y_period
-            features.extend((torch.cos(y_phase), torch.sin(y_phase)))
+            if "y" in self.hard_periodic_axes:
+                assert domain.y_min is not None
+                y_phase = 2.0 * math.pi * (y - domain.y_min) * modes / domain.y_period
+                features.extend((torch.cos(y_phase), torch.sin(y_phase)))
+            else:
+                features.append(y)
         return torch.cat(features, dim=1)
+
+    def _apply_initial(
+        self,
+        raw: torch.Tensor,
+        t: torch.Tensor,
+        x: torch.Tensor,
+        y: torch.Tensor | None,
+    ) -> torch.Tensor:
+        physical_dim = physical_dimension(self.config.equation)
+        if raw.shape[1] < physical_dim:
+            raise ValueError("Network output is smaller than the physical solution")
+        physical_raw = raw[:, :physical_dim]
+        if self.config.resolved_constraints.initial.enforcement != "hard":
+            physical = physical_raw
+        else:
+            initial = initial_condition(self.config, x, y)
+            elapsed = t - self.config.domain.t_min
+            decay = torch.exp(-self.config.method.decay_rate * elapsed)
+            tau = elapsed / self.config.domain.duration
+            physical = decay * initial + tau * physical_raw
+        if raw.shape[1] == physical_dim:
+            return physical
+        return torch.cat((physical, raw[:, physical_dim:]), dim=1)
+
+    def _base_solution(
+        self, t: torch.Tensor, x: torch.Tensor, y: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        raw = self.mlp(self.features(t, x, y))
+        return self._apply_initial(raw, t, x, y)
+
+    def _y_constrained_base(
+        self,
+        t: torch.Tensor,
+        x: torch.Tensor,
+        y: torch.Tensor | None,
+    ) -> torch.Tensor:
+        if y is None:
+            raise ValueError("A y-axis constraint requires y coordinates")
+        base = self._base_solution(t, x, y)
+        return self.constraint_transform.apply_axis(
+            "y",
+            base,
+            self._base_solution,
+            t,
+            x,
+            y,
+        )
 
     def forward(
         self, t: torch.Tensor, x: torch.Tensor, y: torch.Tensor | None = None
     ) -> torch.Tensor:
         raw = self.mlp(self.features(t, x, y))
-        if self.config.method.hard_dirichlet:
-            if self.config.equation != "allen_cahn" or raw.shape[1] != 1:
-                raise ValueError("The paper's hard Dirichlet lift is defined for scalar Allen-Cahn")
-            initial = initial_condition(self.config, x, y)
-            decay = torch.exp(-t)
-            boundary = self.config.method.dirichlet_value
-            psi = initial * decay + boundary * (1.0 - decay)
-            phi = t * (1.0 - x.square())
-            return psi + phi * raw
-        if not self.config.method.hard_initial:
-            return raw
+        base = self._apply_initial(raw, t, x, y)
+        if self.constraint_transform.legacy_dirichlet_pair:
+            initial = initial_condition(self.config, x)
+            return self.constraint_transform.apply_legacy_dirichlet(
+                raw,
+                t,
+                x,
+                initial,
+            )
 
-        physical_dim = physical_dimension(self.config.equation)
-        if raw.shape[1] < physical_dim:
-            raise ValueError("Network output is smaller than the physical solution")
-        initial = initial_condition(self.config, x, y)
-        decay = torch.exp(-self.config.method.decay_rate * t)
-        tau = (t - self.config.domain.t_min) / self.config.domain.duration
-        physical = decay * initial + tau * raw[:, :physical_dim]
-        if raw.shape[1] == physical_dim:
-            return physical
-        return torch.cat((physical, raw[:, physical_dim:]), dim=1)
+        constraints = self.config.resolved_constraints
+        constrained = base
+        source_function = self._base_solution
+        if constraints.y is not None and constraints.y.type == "separated":
+            if y is None:
+                raise ValueError("A y-axis constraint requires y coordinates")
+            constrained = self.constraint_transform.apply_axis(
+                "y",
+                constrained,
+                self._base_solution,
+                t,
+                x,
+                y,
+            )
+            source_function = self._y_constrained_base
+        if constraints.x.type == "separated":
+            constrained = self.constraint_transform.apply_axis(
+                "x",
+                constrained,
+                source_function,
+                t,
+                x,
+                y,
+            )
+        return constrained
 
 
 def build_model(config: ExperimentConfig, device: torch.device) -> PaperPINN:

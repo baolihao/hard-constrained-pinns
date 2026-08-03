@@ -6,9 +6,12 @@ domain: {t_min: 0.0, t_max: 1.0, x_min: -1.0, x_max: 1.0}
 parameters: {case: 1, gamma1: 0.001, gamma2: 5.0}
 model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 1}
 method:
-  hard_periodic: false
-  hard_dirichlet: true
-  dirichlet_value: -1.0
   hard_initial: true
   decay_rate: 1.0
   self_adaptive: true
+constraints:
+  initial: {enforcement: hard}
+  x:
+    type: separated
+    lower: {kind: dirichlet, enforcement: hard, value: -1.0}
+    upper: {kind: dirichlet, enforcement: hard, value: -1.0}

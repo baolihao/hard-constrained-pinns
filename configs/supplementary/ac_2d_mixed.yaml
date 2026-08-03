@@ -1,0 +1,21 @@
+name: ac_2d_mixed_boundaries
+equation: allen_cahn_2d
+paper_section: "4.9 extension"
+seed: 1234
+domain:
+  {t_min: 0.0, t_max: 1.0, x_min: -1.0, x_max: 1.0, y_min: -1.0, y_max: 1.0}
+parameters: {gamma1: 0.0001, gamma2: 1.0}
+model:
+  {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 1}
+method: {decay_rate: 1.0, self_adaptive: true}
+constraints:
+  initial: {enforcement: hard}
+  x:
+    type: separated
+    lower: {kind: dirichlet, enforcement: hard, value: 0.0}
+    upper: {kind: dirichlet, enforcement: hard, value: 0.0}
+  y:
+    type: separated
+    lower: {kind: neumann, enforcement: hard, value: 0.0}
+    upper: {kind: neumann, enforcement: hard, value: 0.0}
+sampling: {interior: 10000, initial: 4096, boundary: 800}

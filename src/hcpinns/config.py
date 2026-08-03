@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,36 @@ class MethodConfig:
 
 
 @dataclass(frozen=True)
+class InitialConstraintConfig:
+    enforcement: str = "hard"
+
+
+@dataclass(frozen=True)
+class BoundaryConditionConfig:
+    kind: str
+    enforcement: str = "hard"
+    value: float | str = 0.0
+    alpha: float | None = None
+    beta: float | None = None
+    components: tuple[int, ...] | None = None
+
+
+@dataclass(frozen=True)
+class AxisConstraintConfig:
+    type: str = "periodic"
+    enforcement: str = "hard"
+    lower: tuple[BoundaryConditionConfig, ...] = ()
+    upper: tuple[BoundaryConditionConfig, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConstraintConfig:
+    initial: InitialConstraintConfig = field(default_factory=InitialConstraintConfig)
+    x: AxisConstraintConfig = field(default_factory=AxisConstraintConfig)
+    y: AxisConstraintConfig | None = None
+
+
+@dataclass(frozen=True)
 class SamplingConfig:
     interior: int = 16384
     initial: int = 128
@@ -97,9 +127,39 @@ class ExperimentConfig:
     sampling: SamplingConfig = field(default_factory=SamplingConfig)
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
     reference: ReferenceConfig | None = None
+    constraints: ConstraintConfig | None = None
     seed: int = 1234
     repetitions: int = 1
     sweep: dict[str, tuple[float, ...]] = field(default_factory=dict)
+
+    @property
+    def resolved_constraints(self) -> ConstraintConfig:
+        """Return explicit constraints or translate the legacy method flags."""
+        if self.constraints is not None:
+            return self.constraints
+        initial = InitialConstraintConfig(
+            enforcement="hard" if self.method.hard_initial else "soft"
+        )
+        if self.method.hard_periodic:
+            x_constraint = AxisConstraintConfig(type="periodic", enforcement="hard")
+        elif self.method.hard_dirichlet:
+            boundary = BoundaryConditionConfig(
+                kind="dirichlet",
+                enforcement="hard",
+                value=self.method.dirichlet_value,
+            )
+            x_constraint = AxisConstraintConfig(
+                type="separated",
+                lower=(boundary,),
+                upper=(boundary,),
+            )
+        else:
+            x_constraint = AxisConstraintConfig(type="periodic", enforcement="soft")
+        return ConstraintConfig(
+            initial=initial,
+            x=x_constraint,
+            y=x_constraint if self.domain.is_2d else None,
+        )
 
     def validate(self) -> None:
         if self.domain.duration <= 0 or self.domain.period <= 0:
@@ -135,6 +195,76 @@ class ExperimentConfig:
             raise ValueError(f"{self.name}: IC1/IC2 require decay rate 1 or 0.1")
         if self.method.hard_periodic and self.method.hard_dirichlet:
             raise ValueError(f"{self.name}: periodic and Dirichlet hard constraints conflict")
+        constraints = self.resolved_constraints
+        if constraints.initial.enforcement not in {"hard", "soft"}:
+            raise ValueError(f"{self.name}: initial enforcement must be hard or soft")
+        if self.domain.is_2d and constraints.y is None:
+            raise ValueError(f"{self.name}: 2D constraints require a y axis specification")
+        if not self.domain.is_2d and constraints.y is not None:
+            raise ValueError(f"{self.name}: 1D constraints cannot specify a y axis")
+        axes = [("x", constraints.x)]
+        if constraints.y is not None:
+            axes.append(("y", constraints.y))
+        for axis_name, axis in axes:
+            if axis.type not in {"periodic", "separated"}:
+                raise ValueError(
+                    f"{self.name}: {axis_name} constraint type must be periodic or separated"
+                )
+            if axis.type == "periodic":
+                if axis.enforcement not in {"hard", "soft"}:
+                    raise ValueError(
+                        f"{self.name}: {axis_name} periodic enforcement must be hard or soft"
+                    )
+                if axis.lower or axis.upper:
+                    raise ValueError(
+                        f"{self.name}: periodic constraints do not take lower/upper"
+                    )
+                continue
+            if not axis.lower or not axis.upper:
+                raise ValueError(
+                    f"{self.name}: separated {axis_name} constraints require lower and upper"
+                )
+            for side, boundaries in (("lower", axis.lower), ("upper", axis.upper)):
+                claimed_components: set[int] = set()
+                wildcard = len(boundaries) == 1 and boundaries[0].components is None
+                if any(boundary.components is None for boundary in boundaries) and not wildcard:
+                    raise ValueError(
+                        f"{self.name}: wildcard and component-specific {axis_name} "
+                        f"{side} constraints cannot be mixed"
+                    )
+                for boundary in boundaries:
+                    if boundary.kind not in {"dirichlet", "neumann", "robin"}:
+                        raise ValueError(
+                            f"{self.name}: unsupported {axis_name} {side} boundary kind"
+                        )
+                    if boundary.enforcement not in {"hard", "soft"}:
+                        raise ValueError(
+                            f"{self.name}: {axis_name} {side} enforcement must be hard or soft"
+                        )
+                    if boundary.components is not None:
+                        components = set(boundary.components)
+                        if not components or min(components) < 0:
+                            raise ValueError(
+                                f"{self.name}: invalid {axis_name} {side} components"
+                            )
+                        if max(components) >= self.model.output_dim:
+                            raise ValueError(
+                                f"{self.name}: boundary component exceeds model output_dim"
+                            )
+                        if claimed_components & components:
+                            raise ValueError(
+                                f"{self.name}: duplicate {axis_name} {side} component"
+                            )
+                        claimed_components.update(components)
+                    if boundary.kind == "robin":
+                        if boundary.alpha is None or boundary.beta is None:
+                            raise ValueError(
+                                f"{self.name}: Robin boundaries require alpha and beta"
+                            )
+                        if boundary.alpha == 0 and boundary.beta == 0:
+                            raise ValueError(
+                                f"{self.name}: Robin alpha and beta cannot both be zero"
+                            )
         if self.method.baseline not in {"hcpinn", "causal", "rba"}:
             raise ValueError(f"{self.name}: baseline must be hcpinn, causal, or rba")
         if self.method.baseline != "hcpinn" and self.method.self_adaptive:
@@ -158,6 +288,27 @@ def _tuple_values(data: dict[str, Any], key: str) -> dict[str, Any]:
     return converted
 
 
+def _boundary_conditions(raw: Any) -> tuple[BoundaryConditionConfig, ...]:
+    if raw is None:
+        return ()
+    values = raw if isinstance(raw, list) else [raw]
+    conditions = []
+    for value in values:
+        converted = _tuple_values(value, "components")
+        conditions.append(BoundaryConditionConfig(**converted))
+    return tuple(conditions)
+
+
+def _axis_constraint(raw: dict[str, Any] | None) -> AxisConstraintConfig:
+    values = raw or {}
+    return AxisConstraintConfig(
+        type=values.get("type", "periodic"),
+        enforcement=values.get("enforcement", "hard"),
+        lower=_boundary_conditions(values.get("lower")),
+        upper=_boundary_conditions(values.get("upper")),
+    )
+
+
 def load_config(path: str | Path) -> ExperimentConfig:
     config_path = Path(path)
     with config_path.open("r", encoding="utf-8") as stream:
@@ -175,6 +326,40 @@ def load_config(path: str | Path) -> ExperimentConfig:
         key: tuple(float(value) for value in values)
         for key, values in raw.get("sweep", {}).items()
     }
+    constraints_raw = raw.get("constraints")
+    constraints = None
+    if constraints_raw is not None:
+        initial_constraint = InitialConstraintConfig(
+            **constraints_raw.get("initial", {})
+        )
+        x_constraint = _axis_constraint(constraints_raw.get("x"))
+        y_raw = constraints_raw.get("y")
+        y_constraint = _axis_constraint(y_raw) if y_raw is not None else None
+        constraints = ConstraintConfig(
+            initial=initial_constraint,
+            x=x_constraint,
+            y=y_constraint,
+        )
+    method = MethodConfig(**raw.get("method", {}))
+    if constraints is not None:
+        axis = constraints.x
+        hard_dirichlet = (
+            constraints.y is None
+            and axis.type == "separated"
+            and len(axis.lower) == len(axis.upper) == 1
+            and axis.lower[0].kind == axis.upper[0].kind == "dirichlet"
+            and axis.lower[0].enforcement == axis.upper[0].enforcement == "hard"
+        )
+        spatial_axes = (axis,) if constraints.y is None else (axis, constraints.y)
+        method = replace(
+            method,
+            hard_periodic=all(
+                item.type == "periodic" and item.enforcement == "hard"
+                for item in spatial_axes
+            ),
+            hard_dirichlet=hard_dirichlet,
+            hard_initial=constraints.initial.enforcement == "hard",
+        )
     config = ExperimentConfig(
         name=raw["name"],
         equation=raw["equation"],
@@ -182,10 +367,11 @@ def load_config(path: str | Path) -> ExperimentConfig:
         domain=DomainConfig(**raw["domain"]),
         parameters={key: float(value) for key, value in raw["parameters"].items()},
         model=ModelConfig(**_tuple_values(raw.get("model", {}), "hidden_layers")),
-        method=MethodConfig(**raw.get("method", {})),
+        method=method,
         sampling=SamplingConfig(**raw.get("sampling", {})),
         optimizer=OptimizerConfig(**raw.get("optimizer", {})),
         reference=reference,
+        constraints=constraints,
         seed=int(raw.get("seed", 1234)),
         repetitions=int(raw.get("repetitions", 1)),
         sweep=sweep,

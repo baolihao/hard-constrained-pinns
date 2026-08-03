@@ -1,0 +1,23 @@
+name: gray_scott_mixed_boundaries
+equation: gray_scott
+paper_section: "4.5 extension"
+seed: 1234
+domain: {t_min: 0.0, t_max: 20.0, x_min: -50.0, x_max: 50.0}
+parameters: {epsilon1: 1.0, epsilon2: 0.01, b: 0.02, k: 0.0562}
+model: {hidden_layers: [32, 32, 32, 32, 32, 32, 32], fourier_modes: 16, output_dim: 2}
+method:
+  hard_initial: true
+  decay_rate: 0.1
+  self_adaptive: true
+  mini_batch: true
+  batch_size: 3280
+constraints:
+  initial: {enforcement: hard}
+  x:
+    type: separated
+    lower:
+      - {kind: dirichlet, components: [0], enforcement: hard, value: 1.0}
+      - {kind: neumann, components: [1], enforcement: hard, value: 0.0}
+    upper:
+      - {kind: robin, components: [0], enforcement: hard, alpha: 1.0, beta: 0.5, value: 1.0}
+      - {kind: dirichlet, components: [1], enforcement: hard, value: 0.0}

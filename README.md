@@ -111,6 +111,69 @@ Remove `--dry-run` to train. Use `--smoke` before launching a large matrix. The
 Causal and RBA hyperparameters live in `MethodConfig`, so comparisons are recorded
 in each run's `config.json`.
 
+## Boundary constraints
+
+The model accepts one shared boundary specification for hard enforcement and soft
+boundary losses. Existing paper configurations using `hard_periodic`, `hard_initial`,
+and `hard_dirichlet` are translated automatically. New experiments should use the
+explicit form:
+
+```yaml
+constraints:
+  initial: {enforcement: hard}
+  x:
+    type: separated
+    lower: {kind: dirichlet, enforcement: hard, value: -1.0}
+    upper:
+      kind: robin
+      enforcement: hard
+      alpha: 1.0
+      beta: 0.1
+      value: -1.2
+```
+
+`kind` may be `dirichlet`, `neumann`, or `robin`; lower and upper sides may use
+different kinds. `value` is the target for
+`alpha * u + beta * outward_normal_derivative(u)`. A side with
+`enforcement: soft` uses the same operator to construct its training loss. Named,
+time-dependent targets can be installed with
+`hcpinns.constraints.register_boundary_profile` and referenced by name in `value`.
+Profiles receive `(config, t, x, y)`, so 2D boundary values may vary along the
+tangential spatial coordinate.
+
+For systems, a side accepts a list of operators selected by zero-based output
+indices. This includes auxiliary outputs such as the Cahn--Hilliard chemical
+potential. A complete system example is available in
+`configs/supplementary/gray_scott_mixed.yaml`:
+
+```yaml
+x:
+  type: separated
+  lower:
+    - {kind: dirichlet, components: [0], value: 1.0}
+    - {kind: neumann, components: [1], value: 0.0}
+  upper:
+    - {kind: robin, components: [0], alpha: 1.0, beta: 0.5, value: 1.0}
+    - {kind: dirichlet, components: [1], value: 0.0}
+```
+
+Periodic constraints remain a coordinate-level Fourier embedding:
+
+```yaml
+constraints:
+  initial: {enforcement: hard}
+  x: {type: periodic, enforcement: hard}
+```
+
+On a 2D rectangle, specify `x` and `y` independently. Either direction can be
+periodic while the other uses separated conditions, or both can use separated
+Dirichlet/Neumann/Robin operators. See
+`configs/supplementary/ac_2d_mixed.yaml` for a runnable example.
+
+Hard initial/boundary traces, 2D corner data, and mixed periodic-axis targets are
+checked for compatibility before model construction. Arbitrary curved geometries
+and nonlinear boundary operators remain future extensions.
+
 Once the required runs (and generated references for solution panels) exist,
 build the paper-facing result bundle:
 

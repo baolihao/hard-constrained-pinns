@@ -42,7 +42,7 @@ python -m pip install -e ".[dev]"
 CUDA, Apple MPS, and CPU devices are selected automatically. Override the device
 with `--device cuda`, `--device mps`, or `--device cpu`.
 
-## Reference solutions (generated, not committed)
+## Reference solutions 
 
 The repository intentionally contains no `.mat`, `.npy`, or `.pt` data files.
 With Chebfun on the MATLAB path, generate canonical reference solutions locally:

@@ -18,7 +18,9 @@ class MLP(torch.nn.Module):
         super().__init__()
         widths = (input_dim, *hidden_layers, output_dim)
         modules: list[torch.nn.Module] = []
-        for index, (left, right) in enumerate(zip(widths[:-1], widths[1:])):
+        for index, (left, right) in enumerate(
+            zip(widths[:-1], widths[1:], strict=True)
+        ):
             modules.append(torch.nn.Linear(left, right))
             if index < len(widths) - 2:
                 modules.append(torch.nn.Tanh())

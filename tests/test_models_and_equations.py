@@ -7,7 +7,6 @@ from hcpinns.config import load_config
 from hcpinns.equations import initial_condition, physical_dimension, residuals
 from hcpinns.models import build_model
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = ROOT / "configs" / "benchmarks"
 BZ_CONFIG = ROOT / "configs" / "extensions" / "belousov_zhabotinsky.yaml"

@@ -6,7 +6,6 @@ import torch
 
 from .config import ExperimentConfig
 
-
 PAPER_EQUATIONS = {
     "allen_cahn",
     "kuramoto_sivashinsky",

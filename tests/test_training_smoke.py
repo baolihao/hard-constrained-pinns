@@ -1,12 +1,11 @@
-from pathlib import Path
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import torch
 
 from hcpinns.config import load_config
 from hcpinns.training import RuntimeOptions, Trainer, save_result
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,5 +44,7 @@ def test_checkpoint_round_trip(tmp_path: Path) -> None:
     save_result(tmp_path, config, result)
     restored = Trainer(config, torch.device("cpu"), options)
     restored.load_checkpoint(tmp_path / "model.pt")
-    for expected, actual in zip(result.model.parameters(), restored.model.parameters()):
+    for expected, actual in zip(
+        result.model.parameters(), restored.model.parameters(), strict=True
+    ):
         assert torch.equal(expected, actual)

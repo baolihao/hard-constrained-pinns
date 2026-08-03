@@ -39,8 +39,10 @@ def sweep_configs(config: ExperimentConfig) -> list[ExperimentConfig]:
     variants: list[ExperimentConfig] = []
     for values in product(*(config.sweep[key] for key in keys)):
         parameters = dict(config.parameters)
-        parameters.update(dict(zip(keys, values)))
-        value_label = "__".join(f"{key}{value:g}" for key, value in zip(keys, values))
+        parameters.update(dict(zip(keys, values, strict=True)))
+        value_label = "__".join(
+            f"{key}{value:g}" for key, value in zip(keys, values, strict=True)
+        )
         for repetition in range(config.repetitions):
             variants.append(
                 replace(

@@ -8,7 +8,6 @@ from scipy.io import savemat
 from hcpinns.config import load_config
 from hcpinns.data import analytic_reference, load_reference
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = ROOT / "configs" / "benchmarks"
 

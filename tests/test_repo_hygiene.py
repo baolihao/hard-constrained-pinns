@@ -1,15 +1,28 @@
+import subprocess
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_notebooks_and_system_junk_are_absent() -> None:
-    assert not list(ROOT.rglob("*.ipynb"))
-    assert not list(ROOT.rglob("*.mat"))
-    assert not list(ROOT.rglob("*.npy"))
-    assert not list(ROOT.rglob("*.pt"))
-    assert not list(ROOT.rglob(".DS_Store"))
+def _tracked_files() -> list[Path]:
+    result = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return [Path(name) for name in result.stdout.split("\0") if name]
+
+
+def test_notebooks_and_system_junk_are_not_tracked() -> None:
+    forbidden_suffixes = {".ipynb", ".mat", ".npy", ".pt"}
+    forbidden = [
+        path
+        for path in _tracked_files()
+        if path.suffix in forbidden_suffixes or path.name == ".DS_Store"
+    ]
+    assert not forbidden
 
 
 def test_only_canonical_matlab_generators_remain() -> None:

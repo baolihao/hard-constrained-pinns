@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_legacy_notebooks_and_system_junk_are_absent() -> None:
+def test_notebooks_and_system_junk_are_absent() -> None:
     assert not list(ROOT.rglob("*.ipynb"))
     assert not list(ROOT.rglob("*.mat"))
     assert not list(ROOT.rglob("*.npy"))

@@ -135,9 +135,7 @@ scripts/                 experiment matrices and paper-artifact builder
 tests/                   fast correctness and smoke tests
 ```
 
-See [docs/MIGRATION.md](docs/MIGRATION.md) for the migration audit. The duplicated
-notebooks and binary artifacts were intentionally removed; this repository's
-canonical interface is configuration plus command-line runners.
+The canonical interface is configuration plus command-line runners.
 
 ## License
 

@@ -89,7 +89,7 @@ Resume training with `--checkpoint outputs/ac_case1/model.pt`, or add
 `--evaluate-only` to evaluate a checkpoint without optimization. A 2D run writes
 `prediction_2d.npz` on a configurable grid.
 
-## P1 experiment matrices
+## Experiment matrices
 
 One matrix runner expands configurations into independent run directories:
 

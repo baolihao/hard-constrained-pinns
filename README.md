@@ -46,7 +46,7 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
-Run the local checks with `python -m pytest -q` and `python -m ruff check .`.
+Run the local checks with `python -m pytest -q` and `python -m ruff check`.
 
 Validate a configuration, run a short smoke test, and then launch the full budget:
 

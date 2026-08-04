@@ -37,6 +37,20 @@ NonlinearBoundaryOperator = Callable[
 
 _NONLINEAR_BOUNDARY_OPERATORS: dict[str, NonlinearBoundaryOperator] = {}
 
+# Exact enforcement solves a small boundary system against a cubic cardinal
+# basis. Well-posed side pairs are O(1) conditioned (Dirichlet/Neumann is 1.9,
+# Robin/Robin is 2.8), so anything beyond this threshold is a degenerate
+# specification whose "exact" correction would be dominated by round-off.
+MAX_BOUNDARY_CONDITION_NUMBER = 1.0e6
+
+# Tangential samples per edge when checking 2D initial/boundary compatibility.
+# Endpoints (the corners) are always included; the rest are drawn randomly, so
+# this only needs to be large enough to make a chance miss implausible.
+_TANGENTIAL_SAMPLES = 65
+
+# Time samples for corner and periodic-trace checks of time-dependent targets.
+_TIME_SAMPLES = 17
+
 
 def register_boundary_profile(name: str, profile: BoundaryProfile) -> None:
     """Register a named space-time boundary target for YAML configurations."""
@@ -116,6 +130,14 @@ def _normal_derivative(
     coordinate: torch.Tensor,
     side: str,
 ) -> torch.Tensor:
+    """Outward normal derivative along one axis, with sign fixed by ``side``.
+
+    Both zero fallbacks below are load-bearing rather than defensive, so do not
+    replace them with an exception. A constant boundary target arrives here as
+    ``torch.full_like(t, value)``, which carries no graph, and a registered
+    profile that ignores a coordinate makes ``autograd.grad`` return ``None``
+    under ``allow_unused``. In both cases the derivative genuinely is zero.
+    """
     sign = -1.0 if side == "lower" else 1.0
     if not values.requires_grad:
         return torch.zeros_like(values)
@@ -391,13 +413,38 @@ class ConstraintTransform(torch.nn.Module):
                 )
             rows.append(alpha * values + beta * derivatives)
         operator = torch.stack(rows)
-        if torch.linalg.matrix_rank(operator) != len(boundaries):
+        # ``operator @ pinv(operator) == I`` is what makes the correction exact,
+        # and it only holds for full row rank. Grade that continuously instead of
+        # with a binary rank test: a singular operator has an infinite condition
+        # number, and a merely ill-conditioned one degrades exactness silently.
+        singular_values = torch.linalg.svdvals(operator)
+        smallest = float(singular_values[-1])
+        if smallest <= 0.0:
             raise ValueError(
                 f"{self.config.name}: {axis_name} boundary operators are linearly dependent"
+            )
+        condition = float(singular_values[0]) / smallest
+        if condition > MAX_BOUNDARY_CONDITION_NUMBER:
+            raise ValueError(
+                f"{self.config.name}: {axis_name} boundary operators are numerically "
+                f"degenerate (condition number {condition:.3e} exceeds "
+                f"{MAX_BOUNDARY_CONDITION_NUMBER:.0e}); exact enforcement would lose "
+                "more precision than the hard constraint claims to provide"
             )
         return torch.linalg.pinv(operator)
 
     def _is_legacy_dirichlet_pair(self) -> bool:
+        """Detect the paper's Section 4.10 scalar Dirichlet/Dirichlet case.
+
+        That case keeps its published lift ``psi + tau * 4s(1-s) * raw``, which is
+        a *different* ansatz from the general cardinal correction
+        ``base + sum_j phi_j (g_j - B_j[base])``. Both are exact on the boundary,
+        but they span different hypothesis spaces and therefore train to different
+        solutions, so this branch exists solely to reproduce the published
+        numbers. Anything that is not a 1D, single-output, hard Dirichlet pair
+        goes through the general path. ``test_constraints.py`` pins which
+        configurations land in which branch.
+        """
         constraints = self.config.resolved_constraints
         axis = constraints.x
         if self.config.domain.is_2d or axis.type != "separated":
@@ -530,11 +577,36 @@ def _axis_conditions(
     return tuple(axes)
 
 
+def _sample_line(
+    lower: float,
+    upper: float,
+    count: int,
+    rng: np.random.Generator,
+) -> torch.Tensor:
+    """Sample ``[lower, upper]`` with both endpoints and seeded interior points.
+
+    A uniform grid can alias against trigonometric boundary data and hide a real
+    incompatibility. The 2D Allen-Cahn initial condition ``sin(4*pi*x)*cos(4*pi*y)``
+    is the concrete case: ``sin(4*pi*x)`` vanishes at *every* point of
+    ``linspace(-1, 1, 9)``, so a wrong boundary target would have been accepted.
+    Random interior points cannot share a frequency with the data, and seeding the
+    generator from the config keeps the check reproducible.
+    """
+    if count <= 1:
+        return torch.tensor([[lower]], dtype=torch.float64)
+    if count == 2:
+        return torch.tensor([[lower], [upper]], dtype=torch.float64)
+    interior = rng.uniform(lower, upper, count - 2)
+    values = np.concatenate(([lower], interior, [upper]))
+    return torch.tensor(values, dtype=torch.float64).reshape(-1, 1)
+
+
 def _boundary_coordinates(
     config: ExperimentConfig,
     axis_name: str,
     side: str,
     count: int,
+    rng: np.random.Generator,
     *,
     requires_grad: bool,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
@@ -546,35 +618,50 @@ def _boundary_coordinates(
         y = None
         if domain.is_2d:
             assert domain.y_min is not None and domain.y_max is not None
-            y = torch.linspace(domain.y_min, domain.y_max, count, dtype=torch.float64).reshape(
-                -1, 1
-            )
+            y = _sample_line(domain.y_min, domain.y_max, count, rng)
         return t, x, y, x
     assert domain.y_min is not None and domain.y_max is not None
     bound = domain.y_min if side == "lower" else domain.y_max
-    x = torch.linspace(domain.x_min, domain.x_max, count, dtype=torch.float64).reshape(
-        -1, 1
-    )
+    x = _sample_line(domain.x_min, domain.x_max, count, rng)
     y = torch.full((count, 1), bound, dtype=torch.float64, requires_grad=requires_grad)
     return t, x, y, y
 
 
 def validate_constraint_compatibility(
     config: ExperimentConfig,
-    tolerance: float = 2e-5,
+    tolerance: float = 1e-6,
 ) -> None:
-    """Check hard IC/BC traces and 2D corner data before training."""
+    """Check hard IC/BC traces and 2D corner data before training.
+
+    ``tolerance`` is the exactness budget, not a loose sanity bound. Whatever
+    incompatibility passes here reappears one-for-one in the quantity the hard
+    constraint claims to enforce:
+
+    * an incompatible initial trace shows up as an initial-condition error at
+      ``t_min``, where the boundary correction is ``sum_j phi_j (g_j - B_j[u_0])``;
+    * a corner mismatch in 2D shows up as an equal error in the axis corrected
+      second, because the later correction transports the earlier boundary data
+      through its own operator.
+
+    Both relationships are exact, so this default matches the tolerance the
+    exactness tests assert. It is an absolute bound only -- using it as a
+    relative tolerance would scale the admissible error with the magnitude of
+    the boundary data and permit large absolute mismatches wherever the target
+    is large.
+
+    All checks run in float64 regardless of the training dtype, so an
+    analytically compatible configuration lands at round-off (~1e-15), leaving
+    roughly nine orders of margin against this bound.
+    """
     constraints = config.resolved_constraints
     physical_dim = physical_dimension(config.equation)
+    rng = np.random.default_rng(config.seed)
+    tangential_samples = _TANGENTIAL_SAMPLES if config.domain.is_2d else 1
     if constraints.surface and config.geometry is None:
         raise ValueError(f"{config.name}: surface constraints require an implicit geometry")
     geometry_points: np.ndarray | None = None
     if config.geometry is not None:
-        geometry_points = sample_geometry_boundary(
-            config,
-            32,
-            np.random.default_rng(config.seed),
-        )
+        geometry_points = sample_geometry_boundary(config, 32, rng)
         geometry_x = torch.tensor(geometry_points[:, 0:1], dtype=torch.float64)
         geometry_y = torch.tensor(geometry_points[:, 1:2], dtype=torch.float64)
         distance = geometry_distance(config, geometry_x, geometry_y)
@@ -582,7 +669,7 @@ def validate_constraint_compatibility(
             distance,
             torch.zeros_like(distance),
             atol=tolerance,
-            rtol=tolerance,
+            rtol=0.0,
         ):
             raise ValueError(
                 f"{config.name}: geometry boundary sampler does not match its "
@@ -620,7 +707,8 @@ def validate_constraint_compatibility(
                         config,
                         axis_name,
                         side,
-                        9 if config.domain.is_2d else 1,
+                        tangential_samples,
+                        rng,
                         requires_grad=beta != 0.0,
                     )
                     initial = initial_condition(config, x, y)
@@ -634,7 +722,7 @@ def validate_constraint_compatibility(
                             boundary,
                             side,
                         )
-                        if not torch.allclose(actual, target, atol=tolerance, rtol=tolerance):
+                        if not torch.allclose(actual, target, atol=tolerance, rtol=0.0):
                             raise ValueError(
                                 f"{config.name}: initial condition component {component} is "
                                 f"incompatible with the hard {axis_name} {side} "
@@ -666,7 +754,7 @@ def validate_constraint_compatibility(
                         initial[:, component : component + 1],
                         target,
                         atol=tolerance,
-                        rtol=tolerance,
+                        rtol=0.0,
                     ):
                         raise ValueError(
                             f"{config.name}: initial condition component {component} "
@@ -677,8 +765,8 @@ def validate_constraint_compatibility(
     if not config.domain.is_2d:
         return
     assert constraints.y is not None
-    _validate_2d_corner_compatibility(config, constraints.x, constraints.y, tolerance)
-    _validate_periodic_target_compatibility(config, constraints.x, constraints.y, tolerance)
+    _validate_2d_corner_compatibility(config, constraints.x, constraints.y, tolerance, rng)
+    _validate_periodic_target_compatibility(config, constraints.x, constraints.y, tolerance, rng)
 
 
 def _validate_2d_corner_compatibility(
@@ -686,12 +774,13 @@ def _validate_2d_corner_compatibility(
     x_axis: AxisConstraintConfig,
     y_axis: AxisConstraintConfig,
     tolerance: float,
+    rng: np.random.Generator,
 ) -> None:
     if x_axis.type != "separated" or y_axis.type != "separated":
         return
     domain = config.domain
     assert domain.y_min is not None and domain.y_max is not None
-    t = torch.linspace(domain.t_min, domain.t_max, 3, dtype=torch.float64).reshape(-1, 1)
+    t = _sample_line(domain.t_min, domain.t_max, _TIME_SAMPLES, rng)
     for x_side, x_conditions in (("lower", x_axis.lower), ("upper", x_axis.upper)):
         for y_side, y_conditions in (("lower", y_axis.lower), ("upper", y_axis.upper)):
             x_value = domain.x_min if x_side == "lower" else domain.x_max
@@ -735,7 +824,7 @@ def _validate_2d_corner_compatibility(
                     y_on_x_target,
                     x_on_y_target,
                     atol=tolerance,
-                    rtol=tolerance,
+                    rtol=0.0,
                 ):
                     raise ValueError(
                         f"{config.name}: incompatible hard boundary data at the "
@@ -748,10 +837,11 @@ def _validate_periodic_target_compatibility(
     x_axis: AxisConstraintConfig,
     y_axis: AxisConstraintConfig,
     tolerance: float,
+    rng: np.random.Generator,
 ) -> None:
     domain = config.domain
     assert domain.y_min is not None and domain.y_max is not None
-    t = torch.linspace(domain.t_min, domain.t_max, 3, dtype=torch.float64).reshape(-1, 1)
+    t = _sample_line(domain.t_min, domain.t_max, _TIME_SAMPLES, rng)
     cases = []
     if x_axis.type == "periodic" and x_axis.enforcement == "hard" and y_axis.type == "separated":
         cases.append(("x", y_axis))
@@ -815,7 +905,7 @@ def _validate_periodic_target_compatibility(
                         x,
                         upper_coordinate,
                     )
-                if not torch.allclose(lower, upper, atol=tolerance, rtol=tolerance):
+                if not torch.allclose(lower, upper, atol=tolerance, rtol=0.0):
                     raise ValueError(
                         f"{config.name}: hard boundary target is not periodic in "
                         f"the {periodic_axis} direction"
@@ -834,7 +924,7 @@ def _validate_periodic_target_compatibility(
                     lower_derivative,
                     upper_derivative,
                     atol=tolerance,
-                    rtol=tolerance,
+                    rtol=0.0,
                 ):
                     raise ValueError(
                         f"{config.name}: hard boundary target derivative is not "

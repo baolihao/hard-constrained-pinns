@@ -39,15 +39,15 @@ dependencies = [
 dev = ["pytest>=7", "ruff>=0.5"]
 
 [project.urls]
-Homepage = "https://github.com/baolihao/Training-PINNs-with-Hard-Constraints-and-Adaptive-Weights"
-Repository = "https://github.com/baolihao/Training-PINNs-with-Hard-Constraints-and-Adaptive-Weights"
-Issues = "https://github.com/baolihao/Training-PINNs-with-Hard-Constraints-and-Adaptive-Weights/issues"
+Homepage = "https://github.com/baolihao/hard-constrained-pinns"
+Repository = "https://github.com/baolihao/hard-constrained-pinns"
+Issues = "https://github.com/baolihao/hard-constrained-pinns/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
 testpaths = ["tests"]
 
 [tool.ruff]

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from conftest import EXACTNESS_TOLERANCE, NETWORK_SEEDS
 
 from hcpinns.config import (
     AxisConstraintConfig,
@@ -72,57 +73,73 @@ def _boundary_operator(
     )
 
 
-def test_component_wise_system_boundaries_are_exact() -> None:
-    config = load_config(
+def test_component_wise_system_boundaries_are_exact(float64_default) -> None:
+    base = load_config(
         ROOT / "configs" / "supplementary" / "gray_scott_mixed.yaml"
     )
-    lower_u, lower_v = config.resolved_constraints.x.lower
-    upper_u, upper_v = config.resolved_constraints.x.upper
-    model = build_model(config, torch.device("cpu"))
-    t = torch.linspace(0.0, 2.0, 5).reshape(-1, 1)
-    for side, conditions in (
-        ("lower", (lower_u, lower_v)),
-        ("upper", (upper_u, upper_v)),
-    ):
-        for boundary in conditions:
-            actual = _boundary_operator(config, model, boundary, "x", side, t)
-            expected = boundary_target(config, boundary, t)
-            assert torch.allclose(actual, expected, atol=2e-5, rtol=2e-5)
+    lower_u, lower_v = base.resolved_constraints.x.lower
+    upper_u, upper_v = base.resolved_constraints.x.upper
+    for seed in NETWORK_SEEDS:
+        config = replace(base, seed=seed)
+        model = build_model(config, torch.device("cpu"))
+        t = torch.linspace(0.0, 2.0, 5).reshape(-1, 1)
+        for side, conditions in (
+            ("lower", (lower_u, lower_v)),
+            ("upper", (upper_u, upper_v)),
+        ):
+            for boundary in conditions:
+                actual = _boundary_operator(config, model, boundary, "x", side, t)
+                expected = boundary_target(config, boundary, t)
+                assert torch.allclose(
+                    actual, expected, atol=EXACTNESS_TOLERANCE, rtol=0.0
+                )
 
-    x = torch.linspace(-40.0, 40.0, 5).reshape(-1, 1)
-    t0 = torch.zeros_like(x)
-    assert torch.allclose(model(t0, x), initial_condition(config, x), atol=1e-6)
+        x = torch.linspace(-40.0, 40.0, 5).reshape(-1, 1)
+        t0 = torch.zeros_like(x)
+        assert torch.allclose(
+            model(t0, x),
+            initial_condition(config, x),
+            atol=EXACTNESS_TOLERANCE,
+            rtol=0.0,
+        )
 
 
-def test_auxiliary_output_can_have_an_independent_boundary() -> None:
-    config = load_config(ROOT / "configs" / "benchmarks" / "cahn_hilliard.yaml")
+def test_auxiliary_output_can_have_an_independent_boundary(float64_default) -> None:
+    base = load_config(ROOT / "configs" / "benchmarks" / "cahn_hilliard.yaml")
     physical = _condition("neumann", 0, 0.0)
     auxiliary = _condition("dirichlet", 1, 0.0)
-    config = replace(
-        config,
-        name="cahn_hilliard_component_boundaries",
-        constraints=ConstraintConfig(
-            initial=InitialConstraintConfig(enforcement="hard"),
-            x=AxisConstraintConfig(
-                type="separated",
-                lower=(physical, auxiliary),
-                upper=(physical, auxiliary),
+    for seed in NETWORK_SEEDS:
+        config = replace(
+            base,
+            name="cahn_hilliard_component_boundaries",
+            seed=seed,
+            constraints=ConstraintConfig(
+                initial=InitialConstraintConfig(enforcement="hard"),
+                x=AxisConstraintConfig(
+                    type="separated",
+                    lower=(physical, auxiliary),
+                    upper=(physical, auxiliary),
+                ),
             ),
-        ),
-    )
-    model = build_model(config, torch.device("cpu"))
-    t = torch.linspace(0.0, 1.0, 4).reshape(-1, 1)
-    for side in ("lower", "upper"):
-        for boundary in (physical, auxiliary):
-            actual = _boundary_operator(config, model, boundary, "x", side, t)
-            assert torch.allclose(actual, torch.zeros_like(t), atol=2e-5, rtol=2e-5)
+        )
+        model = build_model(config, torch.device("cpu"))
+        t = torch.linspace(0.0, 1.0, 4).reshape(-1, 1)
+        for side in ("lower", "upper"):
+            for boundary in (physical, auxiliary):
+                actual = _boundary_operator(config, model, boundary, "x", side, t)
+                assert torch.allclose(
+                    actual,
+                    torch.zeros_like(t),
+                    atol=EXACTNESS_TOLERANCE,
+                    rtol=0.0,
+                )
     interior_t = torch.tensor([[0.2], [0.7]], requires_grad=True)
     interior_x = torch.tensor([[-0.4], [0.3]], requires_grad=True)
     value = residuals(config, model, interior_t, interior_x)
     value.square().mean().backward()
 
 
-def test_2d_periodic_x_and_dirichlet_y_are_exact() -> None:
+def test_2d_periodic_x_and_dirichlet_y_are_exact(float64_default) -> None:
     profile_name = "test_ac2d_y_trace"
 
     def y_trace(config, t, x, y):
@@ -131,41 +148,52 @@ def test_2d_periodic_x_and_dirichlet_y_are_exact() -> None:
         return torch.sin(4.0 * math.pi * x)
 
     register_boundary_profile(profile_name, y_trace)
-    config = load_config(ROOT / "configs" / "supplementary" / "ac_2d.yaml")
+    base = load_config(ROOT / "configs" / "supplementary" / "ac_2d.yaml")
     y_boundary = BoundaryConditionConfig(kind="dirichlet", value=profile_name)
-    config = replace(
-        config,
-        name="ac_2d_periodic_x_dirichlet_y",
-        constraints=ConstraintConfig(
-            initial=InitialConstraintConfig(enforcement="hard"),
-            x=AxisConstraintConfig(type="periodic", enforcement="hard"),
-            y=AxisConstraintConfig(
-                type="separated",
-                lower=(y_boundary,),
-                upper=(y_boundary,),
+    for seed in NETWORK_SEEDS:
+        config = replace(
+            base,
+            name="ac_2d_periodic_x_dirichlet_y",
+            seed=seed,
+            constraints=ConstraintConfig(
+                initial=InitialConstraintConfig(enforcement="hard"),
+                x=AxisConstraintConfig(type="periodic", enforcement="hard"),
+                y=AxisConstraintConfig(
+                    type="separated",
+                    lower=(y_boundary,),
+                    upper=(y_boundary,),
+                ),
             ),
-        ),
-    )
-    config.validate()
-    model = build_model(config, torch.device("cpu"))
-    t = torch.linspace(0.0, 1.0, 5).reshape(-1, 1)
-    x = torch.linspace(-0.8, 0.8, 5).reshape(-1, 1)
-    y = torch.linspace(-0.7, 0.7, 5).reshape(-1, 1)
-    x_lower = torch.full_like(x, -1.0)
-    x_upper = torch.full_like(x, 1.0)
-    assert torch.allclose(
-        model(t, x_lower, y),
-        model(t, x_upper, y),
-        atol=2e-5,
-        rtol=2e-5,
-    )
-    for side in ("lower", "upper"):
-        actual = _boundary_operator(config, model, y_boundary, "y", side, t, x)
-        expected = boundary_target(config, y_boundary, t, x, None)
-        assert torch.allclose(actual, expected, atol=2e-5, rtol=2e-5)
+        )
+        config.validate()
+        model = build_model(config, torch.device("cpu"))
+        t = torch.linspace(0.0, 1.0, 5).reshape(-1, 1)
+        # Deliberately off-grid: a uniform sample of [-1, 1] lands on the zeros
+        # of sin(4*pi*x) and would hide a wrong y trace.
+        x = torch.linspace(-0.83, 0.79, 5).reshape(-1, 1)
+        y = torch.linspace(-0.7, 0.7, 5).reshape(-1, 1)
+        x_lower = torch.full_like(x, -1.0)
+        x_upper = torch.full_like(x, 1.0)
+        assert torch.allclose(
+            model(t, x_lower, y),
+            model(t, x_upper, y),
+            atol=EXACTNESS_TOLERANCE,
+            rtol=0.0,
+        )
+        for side in ("lower", "upper"):
+            actual = _boundary_operator(config, model, y_boundary, "y", side, t, x)
+            expected = boundary_target(config, y_boundary, t, x, None)
+            assert torch.allclose(
+                actual, expected, atol=EXACTNESS_TOLERANCE, rtol=0.0
+            )
 
-    t0 = torch.zeros_like(t)
-    assert torch.allclose(model(t0, x, y), initial_condition(config, x, y), atol=1e-6)
+        t0 = torch.zeros_like(t)
+        assert torch.allclose(
+            model(t0, x, y),
+            initial_condition(config, x, y),
+            atol=EXACTNESS_TOLERANCE,
+            rtol=0.0,
+        )
     interior_t = torch.tensor([[0.2], [0.7]], requires_grad=True)
     interior_x = torch.tensor([[-0.4], [0.3]], requires_grad=True)
     interior_y = torch.tensor([[0.2], [-0.5]], requires_grad=True)
@@ -173,26 +201,32 @@ def test_2d_periodic_x_and_dirichlet_y_are_exact() -> None:
     value.square().mean().backward()
 
 
-def test_2d_dirichlet_x_and_neumann_y_are_exact() -> None:
-    config = load_config(
+def test_2d_dirichlet_x_and_neumann_y_are_exact(float64_default) -> None:
+    base = load_config(
         ROOT / "configs" / "supplementary" / "ac_2d_mixed.yaml"
     )
-    constraints = config.resolved_constraints
+    constraints = base.resolved_constraints
     assert constraints.y is not None
     x_boundary = constraints.x.lower[0]
     y_boundary = constraints.y.lower[0]
-    model = build_model(config, torch.device("cpu"))
-    t = torch.linspace(0.0, 1.0, 4).reshape(-1, 1)
-    tangent = torch.linspace(-0.8, 0.8, 4).reshape(-1, 1)
-    for side in ("lower", "upper"):
-        x_actual = _boundary_operator(
-            config, model, x_boundary, "x", side, t, tangent
-        )
-        y_actual = _boundary_operator(
-            config, model, y_boundary, "y", side, t, tangent
-        )
-        assert torch.allclose(x_actual, torch.zeros_like(t), atol=3e-5, rtol=3e-5)
-        assert torch.allclose(y_actual, torch.zeros_like(t), atol=3e-5, rtol=3e-5)
+    for seed in NETWORK_SEEDS:
+        config = replace(base, seed=seed)
+        model = build_model(config, torch.device("cpu"))
+        t = torch.linspace(0.0, 1.0, 4).reshape(-1, 1)
+        tangent = torch.linspace(-0.83, 0.79, 4).reshape(-1, 1)
+        for side in ("lower", "upper"):
+            x_actual = _boundary_operator(
+                config, model, x_boundary, "x", side, t, tangent
+            )
+            y_actual = _boundary_operator(
+                config, model, y_boundary, "y", side, t, tangent
+            )
+            assert torch.allclose(
+                x_actual, torch.zeros_like(t), atol=EXACTNESS_TOLERANCE, rtol=0.0
+            )
+            assert torch.allclose(
+                y_actual, torch.zeros_like(t), atol=EXACTNESS_TOLERANCE, rtol=0.0
+            )
 
 
 def test_2d_soft_boundaries_use_the_same_component_specification() -> None:
@@ -250,6 +284,33 @@ def test_incompatible_2d_corner_data_is_rejected() -> None:
         ),
     )
     with pytest.raises(ValueError, match="incompatible hard boundary data"):
+        build_model(config, torch.device("cpu"))
+
+
+def test_boundary_data_aliased_by_a_uniform_grid_is_still_rejected() -> None:
+    """Regression: compatibility sampling must not alias against the initial data.
+
+    The 2D Allen-Cahn initial condition is ``sin(4*pi*x)*cos(4*pi*y)``, whose trace
+    on ``y = +-1`` is ``sin(4*pi*x)``. That vanishes at every point of
+    ``linspace(-1, 1, 9)``, so a uniform grid of that size accepted a constant-zero
+    Dirichlet target even though the true trace is not zero.
+    """
+    config = load_config(ROOT / "configs" / "supplementary" / "ac_2d.yaml")
+    wrong = BoundaryConditionConfig(kind="dirichlet", value=0.0)
+    config = replace(
+        config,
+        name="ac_2d_aliased_y_trace",
+        constraints=ConstraintConfig(
+            initial=InitialConstraintConfig(enforcement="hard"),
+            x=AxisConstraintConfig(type="periodic", enforcement="hard"),
+            y=AxisConstraintConfig(
+                type="separated",
+                lower=(wrong,),
+                upper=(wrong,),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="incompatible with the hard y"):
         build_model(config, torch.device("cpu"))
 
 

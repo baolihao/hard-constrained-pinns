@@ -16,7 +16,7 @@ authors:
 version: 0.1.0
 date-released: 2026-08-03
 license: BSD-3-Clause
-repository-code: "https://github.com/baolihao/Training-PINNs-with-Hard-Constraints-and-Adaptive-Weights"
+repository-code: "https://github.com/baolihao/hard-constrained-pinns"
 preferred-citation:
   type: article
   title: "Stability in training PINNs for stiff PDEs: Why initial conditions matter"

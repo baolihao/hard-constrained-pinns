@@ -2,31 +2,31 @@
   <title id="title">How a hard initial condition works</title>
   <desc id="desc">Fourier features and time enter a neural network. Its output is multiplied by normalized time and added to the decaying initial profile. At the start, only the given profile remains.</desc>
   <defs>
-    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path fill="#506985" d="M0 0 6 3 0 6Z"/></marker>
+    <marker id="arrow" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto">
+      <path fill="#212529" d="M0 1 8 4 0 7 2 4Z"/>
+    </marker>
   </defs>
-  <rect width="1200" height="238" rx="14" fill="#f4f8fc"/>
-  <g fill="none" stroke="#506985" stroke-width="2.5" marker-end="url(#arrow)">
-    <path d="M226 151H288"/><path d="M491 151H554"/><path d="M759 151H813"/>
-    <path d="M653 78V99H842V122"/><path d="M871 151H933"/>
+  <rect width="1200" height="238" fill="#fcfbf7"/>
+  <g fill="none" stroke="#212529" stroke-width="1.7" marker-end="url(#arrow)">
+    <path d="M182 146H262"/><path d="M450 146H522"/><path d="M750 146H810"/>
+    <path d="M842 73V114"/><path d="M874 146H946"/>
   </g>
-  <g font-family="Helvetica, Arial, sans-serif" text-anchor="middle" fill="#0b2545">
-    <g fill="#fff" stroke="#b8cadd" stroke-width="2">
-      <rect x="25" y="102" width="201" height="98" rx="10"/>
-      <rect x="294" y="102" width="197" height="98" rx="10"/>
-    </g>
-    <text x="126" y="143" font-size="23" font-weight="bold">Periodic input</text>
-    <text x="126" y="176" font-size="23">τ, Φ(x)</text>
-    <text x="393" y="143" font-size="23" font-weight="bold">Neural net</text>
-    <text x="393" y="176" font-size="20">7 hidden layers</text>
-    <rect x="559" y="110" width="200" height="82" rx="10" fill="#cfe6fa"/>
-    <text x="659" y="144" font-size="22" font-weight="bold">Scaled output</text>
-    <text x="659" y="175" font-size="23">τ · N<tspan dy="5" font-size="16">θ</tspan><tspan dy="-5">(τ, Φ(x))</tspan></text>
-    <rect x="493" y="18" width="320" height="60" rx="10" fill="#b6ede1"/>
-    <text x="653" y="56" font-size="22" font-weight="bold">Decaying initial profile</text>
-    <circle cx="842" cy="151" r="27" fill="#fff" stroke="#506985" stroke-width="2"/>
-    <path stroke="#0b2545" stroke-width="3" d="M829 151H855 M842 138V164"/>
-    <rect x="939" y="102" width="235" height="98" rx="10" fill="#0b2545"/>
-    <text x="1056" y="143" fill="white" font-size="24" font-weight="bold">Solution</text>
-    <text x="1056" y="176" fill="#74e9d2" font-size="22">u<tspan dy="5" font-size="15">θ</tspan><tspan dy="-5">(t</tspan><tspan dy="5" font-size="15">0</tspan><tspan dy="-5">, x) = u</tspan><tspan dy="5" font-size="15">0</tspan><tspan dy="-5">(x)</tspan></text>
+  <circle cx="842" cy="146" r="23" fill="none" stroke="#212529" stroke-width="1.8"/>
+  <path stroke="#212529" stroke-width="2.2" d="M830 146H854 M842 134V158"/>
+  <g font-family="Times New Roman, Liberation Serif, serif" text-anchor="middle" fill="#212529" font-size="34" font-style="italic">
+    <text x="102" y="156">τ, Φ(x)</text>
+    <text x="356" y="156">N<tspan dy="7" font-size="23">θ</tspan></text>
+    <text x="636" y="156" fill="#234e76">τ · N<tspan dy="7" font-size="23">θ</tspan><tspan dy="-7">(τ, Φ(x))</tspan></text>
+    <text x="842" y="58" fill="#ad4427">e<tspan dy="-14" font-size="22">−λ(t−t<tspan dy="5" font-size="16">0</tspan><tspan dy="-5">)</tspan></tspan><tspan dy="14"> u</tspan><tspan dy="7" font-size="23">0</tspan><tspan dy="-7">(x)</tspan></text>
+    <text x="1060" y="156">u<tspan dy="7" font-size="23">θ</tspan><tspan dy="-7">(t, x)</tspan></text>
+    <text x="1060" y="204" font-size="25">u<tspan dy="5" font-size="17">θ</tspan><tspan dy="-5">(t</tspan><tspan dy="5" font-size="17">0</tspan><tspan dy="-5">, x) = u</tspan><tspan dy="5" font-size="17">0</tspan><tspan dy="-5">(x)</tspan></text>
+  </g>
+  <g font-family="Helvetica, Arial, sans-serif" text-anchor="middle" fill="#212529" font-size="21">
+    <text x="102" y="100">Periodic input</text>
+    <text x="356" y="100">Neural net</text>
+    <text x="356" y="204" font-size="19" fill="#555653">7 hidden layers</text>
+    <text x="636" y="100" fill="#234e76">Scaled output</text>
+    <text x="571" y="54" fill="#ad4427">Decaying initial profile</text>
+    <text x="1060" y="100">Solution</text>
   </g>
 </svg>

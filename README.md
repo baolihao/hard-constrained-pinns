@@ -6,10 +6,6 @@
 [![License BSD 3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-17756c)](LICENSE)
 [![DOI 10.3934/fods.2026016](https://img.shields.io/badge/DOI-10.3934%2Ffods.2026016-17446c)](https://doi.org/10.3934/fods.2026016)
 
-**What changes when a physics-informed neural network satisfies its initial condition from the start?**
-Train PyTorch models on stiff PDEs, compare hard constraints with loss penalties,
-and test how self-adaptive weights affect training.
-
 [Quick start](#quick-start) · [Try in Colab](docs/colab.md) · [Benchmarks](#benchmarks) · [Boundary conditions](#boundary-conditions) · [Cite](#citation)
 
 [**Stability in training PINNs for stiff PDEs: Why initial conditions matter**](https://doi.org/10.3934/fods.2026016)<br>
@@ -35,16 +31,14 @@ For a full run, see [Training and evaluation](docs/reproduction.md).
 
 ![Time and periodic features feed a neural network. Its output is scaled by time and added to the decaying initial profile.](docs/assets/method.svg)
 
-In the periodic benchmarks, the network learns a correction to the given profile $u_0(x)$.
+For periodic problems, the network $N_\theta$ takes normalized time $\tau$ and Fourier features $\Phi(x)$ as inputs.
 
 $$
-u_\theta(t,x) = e^{-\lambda(t-t_0)} u_0(x) + \tau N_\theta(\tau,\Phi(x)),
+u_\theta(t,x) = e^{-\lambda(t-t_0)} u_0(x) + \tau \cdot N_\theta(\tau,\Phi(x)),
 \qquad \tau = \frac{t-t_0}{T-t_0}.
 $$
 
-At $t=t_0$, the correction vanishes and the exponential equals one.
-Every set of network weights gives the same initial profile.
-Fourier features $\Phi$ encode periodicity in the learned term.
+At $t=t_0$, $\tau=0$, so $u_\theta(t_0,x)=u_0(x)$ for any network weights.
 
 Open [the project page](docs/index.html) locally to explore the time coefficients with a slider.
 
@@ -104,9 +98,6 @@ individual outputs. The following extensions have runnable configurations.
 If you use this code in your research, please cite the paper using
 [CITATION.cff](CITATION.cff) or the BibTeX entry below.
 
-<details>
-<summary>Show BibTeX</summary>
-
 ```bibtex
 @article{hao2027stability,
   author  = {Hao, Baoli and Liu, Chun and Braga-Neto, Ulisses and Wang, Lifan and Zhong, Ming},
@@ -118,8 +109,6 @@ If you use this code in your research, please cite the paper using
   doi     = {10.3934/fods.2026016}
 }
 ```
-
-</details>
 
 ## License
 

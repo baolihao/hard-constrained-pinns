@@ -15,18 +15,18 @@
       <rect x="294" y="102" width="197" height="98" rx="10"/>
     </g>
     <text x="126" y="143" font-size="23" font-weight="bold">Periodic input</text>
-    <text x="126" y="176" font-size="20">Time + Fourier(x)</text>
+    <text x="126" y="176" font-size="23">τ, Φ(x)</text>
     <text x="393" y="143" font-size="23" font-weight="bold">Neural net</text>
     <text x="393" y="176" font-size="20">7 hidden layers</text>
     <rect x="559" y="110" width="200" height="82" rx="10" fill="#cfe6fa"/>
-    <text x="659" y="144" font-size="22" font-weight="bold">Learned term</text>
-    <text x="659" y="175" font-size="23">τ Nθ</text>
+    <text x="659" y="144" font-size="22" font-weight="bold">Scaled output</text>
+    <text x="659" y="175" font-size="23">τ · N<tspan dy="5" font-size="16">θ</tspan><tspan dy="-5">(τ, Φ(x))</tspan></text>
     <rect x="493" y="18" width="320" height="60" rx="10" fill="#b6ede1"/>
     <text x="653" y="56" font-size="22" font-weight="bold">Decaying initial profile</text>
     <circle cx="842" cy="151" r="27" fill="#fff" stroke="#506985" stroke-width="2"/>
     <path stroke="#0b2545" stroke-width="3" d="M829 151H855 M842 138V164"/>
     <rect x="939" y="102" width="235" height="98" rx="10" fill="#0b2545"/>
-    <text x="1056" y="143" fill="white" font-size="24" font-weight="bold">Solution uθ</text>
-    <text x="1056" y="176" fill="#74e9d2" font-size="21">At τ = 0, uθ = u₀</text>
+    <text x="1056" y="143" fill="white" font-size="24" font-weight="bold">Solution</text>
+    <text x="1056" y="176" fill="#74e9d2" font-size="22">u<tspan dy="5" font-size="15">θ</tspan><tspan dy="-5">(t</tspan><tspan dy="5" font-size="15">0</tspan><tspan dy="-5">, x) = u</tspan><tspan dy="5" font-size="15">0</tspan><tspan dy="-5">(x)</tspan></text>
   </g>
 </svg>

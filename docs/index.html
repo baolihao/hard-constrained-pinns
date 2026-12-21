@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b2545'/%3E%3Cpath d='M3 16Q9 0 16 16T29 16' fill='none' stroke='%2374e9d2' stroke-width='3'/%3E%3C/svg%3E">
+  <meta name="description" content="Explore hard initial conditions in physics-informed neural networks for stiff PDEs. Interactive examples and PyTorch code by Hao et al.">
+  <title>Hard-Constrained PINNs for Stiff PDEs · Hao et al.</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: auto; max-width: 1170px; padding: 0 5%; color: #102a46; font: 1.05rem/1.55 system-ui, sans-serif }
+    nav, footer, .links, .controls { display: flex; align-items: center; gap: 1.4rem; flex-wrap: wrap }
+    nav, footer { padding: 1.4rem 0; font-size: .96rem }
+    nav strong { margin-right: auto; letter-spacing: .05em }
+    nav strong::before { content: "∿"; font-size: 1.5rem; vertical-align: middle; color: #077e79; margin-right: .45rem }
+    a { color: #006e70; font-weight: 600; text-underline-offset: .22em }
+    a:hover { color: #214dac }
+    a:focus-visible, input:focus-visible { outline: 3px solid #ca6b15; outline-offset: 4px }
+    img, svg { width: 100%; height: auto; display: block }
+    .paper { margin-top: 2rem; color: #42627a; font-weight: 600 }
+    h1, h2 { line-height: 1.14; text-wrap: balance; letter-spacing: -.035em; margin: .6rem 0 1rem }
+    h1 { font: 500 clamp(2rem,4vw,3.45rem)/1.09 Georgia, serif; max-width: 32ch }
+    h2 { font-size: clamp(1.55rem,3vw,2rem) }
+    .links { margin-top: 1.5rem }
+    .primary { text-decoration: none; color: white; background: #103458; padding: .58rem 1.12rem; border-radius: .45rem }
+    .primary:hover { color: white; background: #00706c }
+    section, footer { border-top: 1px solid #c7d5df; margin-top: 2.5rem; padding-top: 1.8rem }
+    p { max-width: 72ch; margin: .8rem 0 }
+    .explore { display: grid; grid-template-columns: 4fr 5fr; gap: 2rem; align-items: center }
+    figure { margin: 0 }
+    .plot { padding: 1rem; background: #f4f8fc; border-radius: .8rem }
+    .controls { gap: .7rem; justify-content: center; font-size: 1rem }
+    input { flex: 1; width: 50%; accent-color: #00706c; cursor: pointer }
+    output { font-variant-numeric: tabular-nums }
+    figcaption { color: #425b72; margin-top: .6rem; font-size: .95rem }
+    code { font-size: .93rem }
+    pre { padding: 1.1rem; background: #0b2545; color: #dffefa; overflow: auto; border-radius: .55rem }
+    @media (max-width: 780px) {
+      .explore { grid-template-columns: 1fr; gap: 1rem }
+      .links, nav, footer { gap: .85rem }
+      .gallery { overflow: auto }
+      .gallery img { min-width: 760px }
+    }
+  </style>
+</head>
+<body>
+  <nav aria-label="Project">
+    <strong>HC-PINN</strong>
+    <a href="#method">Method</a>
+    <a href="#fields">Fields</a>
+    <a href="#run">Run</a>
+    <a href="https://github.com/baolihao/hard-constrained-pinns">GitHub</a>
+  </nav>
+  <main>
+    <header>
+      <img src="assets/banner.svg" alt="Hard-Constrained PINNs for Stiff PDEs. Stacked profiles of the Schrödinger reference solution.">
+      <p class="paper">Foundations of Data Science · Vol. 13 (2027), 32–65</p>
+      <h1>Stability in training PINNs for stiff PDEs: Why initial conditions matter</h1>
+      <p>Baoli Hao, Chun Liu, Ulisses Braga-Neto, Lifan Wang, and Ming Zhong</p>
+      <div class="links">
+        <a class="primary" href="https://doi.org/10.3934/fods.2026016">Read the paper</a>
+        <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/docs/colab.md">Try in Colab</a>
+        <a href="https://github.com/baolihao/hard-constrained-pinns#citation">BibTeX</a>
+      </div>
+    </header>
+    <section id="method" class="explore">
+      <div>
+        <h2>Why does the initial profile hold exactly?</h2>
+        <p>The model starts with the prescribed profile and adds a learned correction.
+          Multiplying that correction by normalized time makes it vanish at the start, even before training.</p>
+        <p>Move the slider to see how the two coefficients change over time for the paper’s IC1 and IC2 settings.</p>
+      </div>
+      <figure>
+        <div class="plot">
+          <svg viewBox="0 0 484 250" aria-label="Coefficients of the initial profile and learned correction for a unit time interval" role="img">
+            <path d="M37 16V210H457M37 113H457M37 16H457" stroke="#bbccdc" fill="none"/>
+            <g fill="#365570" font-size="16">
+              <text x="14" y="22">1</text><text x="4" y="118">½</text>
+              <text x="14" y="215">0</text><text x="33" y="233">0</text>
+              <text x="453" y="233">1</text><text x="220" y="235">Time</text>
+            </g>
+            <g id="curves" fill="none" stroke-width="3"/>
+            <path id="cursor" stroke="#315475" stroke-dasharray="4 4"/>
+            <g id="markers"/>
+          </svg>
+          <div class="controls">
+            <label for="time">Time</label>
+            <input id="time" type="range" min="0" max="100" value="0">
+            <output for="time" id="clock">0.00</output>
+          </div>
+          <div id="legend"></div>
+        </div>
+        <figcaption>Coefficients for t ∈ [0, 1]. Both learned corrections have the same time factor.</figcaption>
+      </figure>
+    </section>
+    <section id="fields">
+      <h2>Three benchmark fields</h2>
+      <figure>
+        <div class="gallery" tabindex="0" role="region" aria-label="Scrollable field plots">
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcset="assets/fields.png">
+            <img src="assets/fields.gif" alt="Linear advection, nonlinear Schrödinger wave magnitude and the 2D Allen–Cahn field">
+          </picture>
+        </div>
+        <figcaption><a href="assets/fields.png">Static view</a> · <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/docs/reproduction.md#documentation-figures">How the fields were generated</a></figcaption>
+      </figure>
+      <div class="links">
+        <a href="https://github.com/baolihao/hard-constrained-pinns#benchmarks">All benchmarks</a>
+        <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/docs/constraints.md">Boundary conditions</a>
+        <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/docs/geometry.md">Curved domains</a>
+      </div>
+    </section>
+    <section id="run">
+      <h2>Run Allen–Cahn on CPU</h2>
+      <p>In a Python 3.10+ virtual environment, try a short training run without reference data.</p>
+      <pre><code>git clone https://github.com/baolihao/hard-constrained-pinns.git
+cd hard-constrained-pinns
+python -m pip install -e .
+python run.py --config configs/benchmarks/ac_case1.yaml --smoke --device cpu --output-dir outputs/smoke</code></pre>
+      <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/docs/reproduction.md">Training and evaluation guide</a>
+    </section>
+  </main>
+  <footer>
+    <a href="https://doi.org/10.3934/fods.2026016">10.3934/fods.2026016</a>
+    <a href="https://github.com/baolihao/hard-constrained-pinns/blob/main/LICENSE">BSD 3-Clause</a>
+  </footer>
+  <script>
+    const byId = id => document.getElementById(id);
+    const series = [
+      ["Initial profile · IC1", "#2855ad", t => Math.exp(-t)],
+      ["Initial profile · IC2", "#08746b", t => Math.exp(-0.1*t)],
+      ["Learned correction", "#b04b16", t => t]
+    ];
+    const X = t => 37 + 420*t;
+    const Y = value => 210 - 194*value;
+    for (const [name, color, coefficient] of series) {
+      const points = Array.from({length: 101}, (_, i) => X(i/100) + "," + Y(coefficient(i/100)));
+      byId("curves").innerHTML += `<polyline points="${points.join(" ")}" stroke="${color}"/>`;
+      byId("markers").innerHTML += `<circle r="5" fill="${color}"/>`;
+      byId("legend").innerHTML += `<div style="color:${color}">${name}<output style="float:right"></output></div>`;
+    }
+    function update() {
+      const t = byId("time").valueAsNumber / 100;
+      byId("clock").value = t.toFixed(2);
+      byId("cursor").setAttribute("d", "M" + X(t) + " 16V210");
+      series.forEach(([, , coefficient], i) => {
+        const marker = byId("markers").children[i];
+        marker.setAttribute("cx", X(t));
+        marker.setAttribute("cy", Y(coefficient(t)));
+        byId("legend").children[i].querySelector("output").value = coefficient(t).toFixed(3);
+      });
+    }
+    byId("time").addEventListener("input", update);
+    update();
+  </script>
+</body>
+</html>

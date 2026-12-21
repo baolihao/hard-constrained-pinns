@@ -32,5 +32,8 @@ preferred-citation:
     - family-names: Zhong
       given-names: Ming
   journal: "Foundations of Data Science"
-  year: 2026
+  year: 2027
+  volume: 13
+  start: 32
+  end: 65
   doi: "10.3934/fods.2026016"

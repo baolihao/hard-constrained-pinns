@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="238" viewBox="0 0 1200 238" role="img" aria-labelledby="title desc">
+  <title id="title">How a hard initial condition works</title>
+  <desc id="desc">Fourier features and time enter a neural network. Its output is multiplied by normalized time and added to the decaying initial profile. At the start, only the given profile remains.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path fill="#506985" d="M0 0 6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="1200" height="238" rx="14" fill="#f4f8fc"/>
+  <g fill="none" stroke="#506985" stroke-width="2.5" marker-end="url(#arrow)">
+    <path d="M226 151H288"/><path d="M491 151H554"/><path d="M759 151H813"/>
+    <path d="M653 78V99H842V122"/><path d="M871 151H933"/>
+  </g>
+  <g font-family="Helvetica, Arial, sans-serif" text-anchor="middle" fill="#0b2545">
+    <g fill="#fff" stroke="#b8cadd" stroke-width="2">
+      <rect x="25" y="102" width="201" height="98" rx="10"/>
+      <rect x="294" y="102" width="197" height="98" rx="10"/>
+    </g>
+    <text x="126" y="143" font-size="23" font-weight="bold">Periodic input</text>
+    <text x="126" y="176" font-size="20">Time + Fourier(x)</text>
+    <text x="393" y="143" font-size="23" font-weight="bold">Neural net</text>
+    <text x="393" y="176" font-size="20">7 hidden layers</text>
+    <rect x="559" y="110" width="200" height="82" rx="10" fill="#cfe6fa"/>
+    <text x="659" y="144" font-size="22" font-weight="bold">Learned term</text>
+    <text x="659" y="175" font-size="23">τ Nθ</text>
+    <rect x="493" y="18" width="320" height="60" rx="10" fill="#b6ede1"/>
+    <text x="653" y="56" font-size="22" font-weight="bold">Decaying initial profile</text>
+    <circle cx="842" cy="151" r="27" fill="#fff" stroke="#506985" stroke-width="2"/>
+    <path stroke="#0b2545" stroke-width="3" d="M829 151H855 M842 138V164"/>
+    <rect x="939" y="102" width="235" height="98" rx="10" fill="#0b2545"/>
+    <text x="1056" y="143" fill="white" font-size="24" font-weight="bold">Solution uθ</text>
+    <text x="1056" y="176" fill="#74e9d2" font-size="21">At τ = 0, uθ = u₀</text>
+  </g>
+</svg>
